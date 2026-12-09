@@ -15,7 +15,7 @@ def thin_voxel(xyz, size, origin=None):
     return xyz[np.sort(idx)]
 
 
-def _read_e57_blocos(p, thin):
+def _read_e57_blocos(p, thin, deslocamento_grade=None):
     from .e57_stream import listar_scans, escolher_scans, ler_scan_xyz
     scans = listar_scans(str(p)); sel = escolher_scans(scans)
     if len(sel) < len(scans):
@@ -27,7 +27,11 @@ def _read_e57_blocos(p, thin):
             if not len(B):
                 continue
             if origem is None:
-                origem = B.min(axis=0) - 1000.0  # grade fixa e igual em todos os blocos; guarda relativo a ela em float32 (metade da memoria)
+                # grade fixa e igual em todos os blocos; guarda relativo a ela em float32 (metade da memoria).
+                # deslocamento_grade (x, y, z, em m) move a grade de voxel (so para estudar a sensibilidade a ela).
+                origem = B.min(axis=0) - 1000.0
+                if deslocamento_grade is not None:
+                    origem = origem + np.asarray(deslocamento_grade, dtype=np.float64)
             if thin:
                 B = thin_voxel(B, thin, origem)
             partes.append((B - origem).astype(np.float32))
@@ -37,9 +41,10 @@ def _read_e57_blocos(p, thin):
     return pts.astype(np.float64) + origem
 
 
-def read_cloud(path, thin=None):
+def read_cloud(path, thin=None, deslocamento_grade=None):
     """Le LAS/LAZ (laspy), E57 (pacote e57) ou texto XYZ/PTS/CSV (3 primeiras colunas = x y z).
-    Retorna array (N,3) float64. thin = tamanho de voxel (m) para reduzir ja na leitura (util em E57 grandes)."""
+    Retorna array (N,3) float64. thin = tamanho de voxel (m) para reduzir ja na leitura (util em E57 grandes).
+    deslocamento_grade: (x, y, z) em m somado a origem da grade de voxel do leitor em blocos de E57 (padrao: nenhum)."""
     p = pathlib.Path(path)
     ext = p.suffix.lower()
     if ext in (".las", ".laz"):
@@ -48,7 +53,7 @@ def read_cloud(path, thin=None):
         return np.column_stack([np.asarray(las.x), np.asarray(las.y), np.asarray(las.z)]).astype(np.float64)
     if ext == ".e57":
         try:  # leitura em blocos: nao carrega o arquivo inteiro e le so o scan principal (exportacoes do CloudCompare repetem a nuvem em varios scans)
-            return _read_e57_blocos(p, thin)
+            return _read_e57_blocos(p, thin, deslocamento_grade)
         except Exception as e:
             print(f"[io] leitura em blocos nao se aplica ({type(e).__name__}: {e}); usando o pacote e57", flush=True)
         import e57  # pip install e57 (leitor em Rust, sem compilar). Pontos de todos os scans, ja com a pose de cada scan.

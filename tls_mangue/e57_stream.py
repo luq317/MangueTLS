@@ -1,12 +1,17 @@
-"""Leitor E57 em blocos para arquivos grandes (so x, y, z), sem carregar o arquivo inteiro na memoria.
+"""Leitor E57 em blocos para arquivos grandes (so coordenadas), sem carregar o arquivo inteiro na memoria.
 
-Cobre o caso comum de exportacoes do CloudCompare e similares: campos cartesianX/Y/Z em Float (single ou double) ou
-Integer/ScaledInteger de 8, 16, 32 ou 64 bits, sem pose por scan. Para qualquer outro caso levanta NotImplementedError
-e o chamador usa o pacote `e57` (que le tudo na memoria).
+Decodifica apenas os tres campos de coordenadas: cartesianX/Y/Z (Float single/double ou Integer/ScaledInteger de
+8, 16, 32 ou 64 bits) ou, se o scan so tiver coordenadas esfericas (Faro/Leica estruturado: sphericalRange,
+sphericalAzimuth, sphericalElevation), converte para cartesianas. Os demais campos (cor, intensidade, normais,
+estado, indices de linha e coluna de 12 ou 14 bits etc.) sao pulados pelos tamanhos dos fluxos do pacote, sem decodificar,
+entao um campo extra incomum nao derruba a leitura. A pose de cada scan (quaternio + translacao) e aplicada a cada bloco.
+Levanta NotImplementedError so quando faltam coordenadas (nem cartesianas nem esfericas), as coordenadas tem largura
+fora do padrao, ou a secao de dados e inesperada; nesses casos o chamador usa o pacote `e57` (que le tudo na memoria).
 
 Tambem escolhe o scan: se um scan contem os limites de todos os outros e nenhum tem pose, os demais sao so
 recortes ou segmentos dele (ex.: "ground points", "off-ground points", "section") e le so o maior, evitando
-reler os mesmos pontos varias vezes."""
+reler os mesmos pontos varias vezes.
+Nao filtra pontos marcados como invalidos (cartesianInvalidState); o pacote `e57` filtra."""
 import math, re, struct
 import numpy as np
 import xml.etree.ElementTree as ET
@@ -109,7 +114,7 @@ def _decoder(campo):
     """Retorna (bytes por valor, funcao bytes->float64) para o campo, ou levanta NotImplementedError."""
     t = campo["tipo"]
     if t == "Float":
-        dt = "<f4" if campo["precisao"] != "double" else "<f8"
+        dt = "<f4" if campo["precisao"] == "single" else "<f8"      # sem o atributo, o padrao do E57 e double
         return np.dtype(dt).itemsize, lambda b: np.frombuffer(b, dtype=dt).astype(np.float64)
     if t in ("Integer", "ScaledInteger"):
         mn, mx = int(campo["minimo"]), int(campo["maximo"])
@@ -131,21 +136,42 @@ def ler_scan_xyz(path, scan, bloco=2_000_000):
         yield B
 
 
+_CART = ("cartesianX", "cartesianY", "cartesianZ")
+_ESF = ("sphericalRange", "sphericalAzimuth", "sphericalElevation")
+
+
 def _ler_scan_local(path, scan, bloco):
+    """Blocos (n,3) float64 no referencial do scan. Decodifica so os 3 campos de coordenadas."""
     nomes = [c["nome"] for c in scan["campos"]]
-    for need in ("cartesianX", "cartesianY", "cartesianZ"):
-        if need not in nomes:
-            raise NotImplementedError("sem coordenadas cartesianas")
-    decs = [_decoder(c) for c in scan["campos"]]
-    ix = [nomes.index(n) for n in ("cartesianX", "cartesianY", "cartesianZ")]
-    restos = [b"" for _ in nomes]; pend = [np.empty(0) for _ in ix]; feitos = 0
+    if all(n in nomes for n in _CART):
+        alvo, esf = _CART, False
+    elif all(n in nomes for n in _ESF):
+        alvo, esf = _ESF, True
+    else:
+        raise NotImplementedError("sem coordenadas cartesianas nem esfericas")
+    ix = [nomes.index(n) for n in alvo]
+    decs = [_decoder(scan["campos"][k]) for k in ix]           # so os campos usados
+    restos = {k: b"" for k in ix}
+    pend = [[] for _ in ix]; tot = [0, 0, 0]; emitidos = 0     # listas de pedacos: concatena uma vez por bloco, nao por pacote
+
+    def _junta(n):
+        cols = []
+        for j in range(3):
+            v = np.concatenate(pend[j]) if len(pend[j]) > 1 else pend[j][0]
+            cols.append(v[:n]); pend[j] = [v[n:]] if len(v) > n else []
+        B = np.column_stack(cols)
+        if esf:
+            r, az, el = B[:, 0], B[:, 1], B[:, 2]; ce = np.cos(el)
+            B = np.column_stack([r * ce * np.cos(az), r * ce * np.sin(az), r * np.sin(el)])
+        return B
+
     with open(path, "rb") as f:
         sec = _Logico(f, scan["offset"]).read(32)
         if sec[0] != 1:
             raise NotImplementedError("secao de dados inesperada")
         data_off = struct.unpack("<Q", sec[16:24])[0]
         lg = _Logico(f, data_off)
-        while feitos + min(len(c) for c in pend) < scan["n"]:
+        while min(tot) < scan["n"]:
             h = lg.read(4); tipo = h[0]; comp = struct.unpack("<H", h[2:4])[0] + 1
             corpo = lg.read(comp - 4)
             if tipo != 1:
@@ -153,16 +179,17 @@ def _ler_scan_local(path, scan, bloco):
             nstr = struct.unpack("<H", corpo[:2])[0]
             if nstr != len(nomes):
                 raise NotImplementedError("pacote com numero de fluxos diferente do prototipo")
-            tam = struct.unpack("<%dH" % nstr, corpo[2:2 + 2 * nstr]); p = 2 + 2 * nstr
-            for k in range(nstr):
-                b = restos[k] + corpo[p:p + tam[k]]; p += tam[k]
-                w = decs[k][0]; usa = len(b) // w * w
+            tam = struct.unpack("<%dH" % nstr, corpo[2:2 + 2 * nstr])
+            ini = np.concatenate([[0], np.cumsum(tam)]) + 2 + 2 * nstr
+            for j, k in enumerate(ix):                          # os outros fluxos sao ignorados (so o tamanho importa)
+                b = restos[k] + corpo[ini[k]:ini[k] + tam[k]]
+                w = decs[j][0]; usa = len(b) // w * w
                 restos[k] = b[usa:]
-                if k in ix:
-                    j = ix.index(k); pend[j] = np.concatenate([pend[j], decs[k][1](b[:usa])])
-            n = min(len(c) for c in pend)
+                if usa:
+                    v = decs[j][1](b[:usa]); pend[j].append(v); tot[j] += len(v)
+            n = min(tot) - emitidos
             if n >= bloco:
-                yield np.column_stack([c[:n] for c in pend]); feitos += n; pend = [c[n:] for c in pend]
-        n = min(len(c) for c in pend)
-        if n:
-            yield np.column_stack([c[:n] for c in pend])
+                yield _junta(n); emitidos += n
+        n = min(tot) - emitidos
+        if n > 0:
+            yield _junta(n)

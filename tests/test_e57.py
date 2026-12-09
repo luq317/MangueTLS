@@ -105,8 +105,9 @@ _LE = ("import sys, resource, numpy as np\n"
 @dados_reais
 @pytest.mark.parametrize("parcela", ["F3", "H2"])
 def test_real_le_em_blocos_com_pouca_memoria(parcela):
-    """A leitura em blocos nao cai no pacote `e57`, o pico fica abaixo de 3 GB e a nuvem a 2 cm tem o mesmo numero de
-    pontos (+-0,1%) do LAZ de dados/<P>/ (gerado pelo conversor com o mesmo leitor)."""
+    """A leitura em blocos nao cai no pacote `e57`, o pico fica abaixo de 3 GB e a nuvem a 2 cm tem numero de
+    pontos igual ao do LAZ de dados/<P>/ (gerado com a grade antiga) a +-1,5%: a grade de voxel (agora ancorada no minimo
+    global) muda a contagem em ate ~1%."""
     import subprocess
     import laspy
     b = Path(BANCADA).expanduser() / "dados" / parcela
@@ -119,7 +120,7 @@ def test_real_le_em_blocos_com_pouca_memoria(parcela):
     n, pico = int(linha[1]), int(linha[2])
     assert pico < 3 * 1024 ** 3, f"pico {pico / 1024 ** 3:.2f} GB"
     n_laz = laspy.open(str(b / f"{parcela}_2cm.laz")).header.point_count
-    assert abs(n - n_laz) <= 0.001 * n_laz, (n, n_laz)
+    assert abs(n - n_laz) <= 0.015 * n_laz, (n, n_laz)
 
 
 def test_grade_independe_da_ordem_dos_scans(tmp_path, sem_pacote_e57):

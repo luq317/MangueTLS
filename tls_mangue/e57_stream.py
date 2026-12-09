@@ -110,6 +110,30 @@ def escolher_scans(scans):
     return [big["i"]] if cabe else [s["i"] for s in scans]
 
 
+def limite_minimo(path, scans, sel):
+    """Minimo global x,y,z (referencial do arquivo, pose aplicada) dos scans escolhidos, sem reter os pontos.
+    Se todos os scans escolhidos tem cartesianBounds, usa os 8 cantos da caixa com a pose (rapido, mas pode ser
+    menor que o minimo dos pontos se os limites forem folgados); senao faz uma passada de leitura so para o minimo."""
+    if all(scans[i]["bounds"] is not None for i in sel):
+        mn = np.full(3, np.inf)
+        for i in sel:
+            b = scans[i]["bounds"]
+            cantos = np.array([[b[a], b[2 + c], b[4 + d]] for a in (0, 1) for c in (0, 1) for d in (0, 1)])
+            if scans[i].get("pose_rt") is not None:
+                R, t = scans[i]["pose_rt"]; cantos = cantos @ R.T + t
+            mn = np.minimum(mn, cantos.min(axis=0))
+        return mn
+    mn = np.full(3, np.inf)
+    for i in sel:
+        for B in ler_scan_xyz(path, scans[i]):
+            B = B[np.isfinite(B).all(axis=1)]
+            if len(B):
+                mn = np.minimum(mn, B.min(axis=0))
+    if not np.isfinite(mn).all():
+        raise NotImplementedError("nenhum ponto valido")
+    return mn
+
+
 def _decoder(campo):
     """Retorna (bytes por valor, funcao bytes->float64) para o campo, ou levanta NotImplementedError."""
     t = campo["tipo"]

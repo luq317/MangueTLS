@@ -16,25 +16,24 @@ def thin_voxel(xyz, size, origin=None):
 
 
 def _read_e57_blocos(p, thin, deslocamento_grade=None):
-    from .e57_stream import listar_scans, escolher_scans, ler_scan_xyz
+    from .e57_stream import listar_scans, escolher_scans, ler_scan_xyz, limite_minimo
     scans = listar_scans(str(p)); sel = escolher_scans(scans)
     if len(sel) < len(scans):
         print(f"[io] lendo so o scan principal ({scans[sel[0]]['nome']}, {scans[sel[0]]['n']:,} pontos); os outros {len(scans) - 1} cabem nos limites dele", flush=True)
-    partes = []; origem = None
+    # Grade de voxel deterministica: origem = minimo global x,y,z dos pontos (como o pacote `e57`), independente da
+    # ordem dos blocos. Usa cartesianBounds dos scans (com a pose) se todos tiverem; senao faz uma passada so de minimo.
+    origem = limite_minimo(str(p), scans, sel)
+    if deslocamento_grade is not None:       # so para estudar a sensibilidade a grade
+        origem = origem + np.asarray(deslocamento_grade, dtype=np.float64)
+    partes = []
     for i in sel:
         for B in ler_scan_xyz(str(p), scans[i]):
             B = B[np.isfinite(B).all(axis=1)]
             if not len(B):
                 continue
-            if origem is None:
-                # grade fixa e igual em todos os blocos; guarda relativo a ela em float32 (metade da memoria).
-                # deslocamento_grade (x, y, z, em m) move a grade de voxel (so para estudar a sensibilidade a ela).
-                origem = B.min(axis=0) - 1000.0
-                if deslocamento_grade is not None:
-                    origem = origem + np.asarray(deslocamento_grade, dtype=np.float64)
             if thin:
                 B = thin_voxel(B, thin, origem)
-            partes.append((B - origem).astype(np.float32))
+            partes.append((B - origem).astype(np.float32))   # relativo a origem, float32 (metade da memoria)
     pts = np.concatenate(partes); del partes
     if thin:
         pts = thin_voxel(pts, thin, np.zeros(3, dtype=np.float32))

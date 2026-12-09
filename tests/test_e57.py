@@ -120,3 +120,17 @@ def test_real_le_em_blocos_com_pouca_memoria(parcela):
     assert pico < 3 * 1024 ** 3, f"pico {pico / 1024 ** 3:.2f} GB"
     n_laz = laspy.open(str(b / f"{parcela}_2cm.laz")).header.point_count
     assert abs(n - n_laz) <= 0.001 * n_laz, (n, n_laz)
+
+
+def test_grade_independe_da_ordem_dos_scans(tmp_path, sem_pacote_e57):
+    """A origem da grade de voxel e o minimo global dos pontos: a nuvem reduzida nao depende da ordem dos scans/blocos."""
+    a, b = _verdade()
+    sa = dict(nome="a", xyz=a); sb = dict(nome="b", xyz=b, pose=(1, 0, 0, 0, 100.0, 0, 0))
+    f1, f2 = tmp_path / "ab.e57", tmp_path / "ba.e57"
+    escreve_e57(f1, [sa, sb]); escreve_e57(f2, [sb, sa])
+    X1 = io_clouds.read_cloud(f1, thin=0.5); X2 = io_clouds.read_cloud(f2, thin=0.5)
+    # ordem de saida difere; o conjunto de voxels ocupados (relativo ao minimo global) e igual
+    mn = np.vstack([a, b + [100.0, 0, 0]]).min(axis=0)
+    v = lambda X: set(map(tuple, np.floor((X - mn) / 0.5 + 1e-6).astype(int)))
+    assert v(X1) == v(X2)
+    assert len(X1) == len(X2)

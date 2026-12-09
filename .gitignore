@@ -1,0 +1,26 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+# Dados nao sao versionados (nuvens, planilhas e resultados de campo)
+*.e57
+*.las
+*.laz
+*.pts
+*.xlsx
+*.ply
+*.csv.bak
+*.npz
+Nuvens/
+saida*/
+out*/
+.pytest_cache/
+.env
+Resultados*/
+saidas/
+# Saidas da janela
+correcoes.json
+arvores_corrigidas.csv
+resumo_parcela.csv
+cena.png
+*.pdf

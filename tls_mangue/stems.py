@@ -10,7 +10,51 @@ Logica pensada para Rhizophora mangle:
 import math
 import numpy as np
 from scipy.optimize import least_squares, linear_sum_assignment
-from sklearn.cluster import DBSCAN
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
+
+
+# ---------------------------------------------------------------- agrupamento
+def dbscan(xy, eps, min_samples):
+    """DBSCAN so com scipy (equivalente ao sklearn.cluster.DBSCAN com metric euclidiana, mesmos rotulos).
+
+    Ponto-nucleo: tem >= min_samples pontos (ele proprio incluso) a distancia <= eps. Aglomerado = componente
+    conexo dos nucleos (vizinhos a <= eps). Borda (nao-nucleo com algum nucleo a <= eps): fica no aglomerado de menor
+    rotulo entre os nucleos vizinhos, que e o que o sklearn faz (aglomerados rotulados na ordem do menor indice de
+    nucleo, cada um expandido por inteiro antes do seguinte). Ruido = -1.
+    """
+    xy = np.asarray(xy, dtype=np.float64)
+    n = len(xy)
+    lab = np.full(n, -1, dtype=np.int64)
+    if n == 0:
+        return lab
+    tree = cKDTree(xy)
+    core = tree.query_ball_point(xy, eps, return_length=True) >= min_samples
+    ci = np.flatnonzero(core)
+    if len(ci) == 0:
+        return lab
+    tc = cKDTree(xy[ci])
+    pr = tc.query_pairs(eps, output_type="ndarray")
+    m = len(ci)
+    g = coo_matrix((np.ones(len(pr), dtype=np.int8), (pr[:, 0], pr[:, 1])), shape=(m, m))
+    _, comp = connected_components(g, directed=False)
+    # rotulos na ordem do menor indice de nucleo de cada componente
+    first = np.full(comp.max() + 1, m, dtype=np.int64)
+    np.minimum.at(first, comp, np.arange(m))
+    rank = np.empty(len(first), dtype=np.int64)
+    rank[np.argsort(first)] = np.arange(len(first))
+    lab[ci] = rank[comp]
+    bi = np.flatnonzero(~core)
+    if len(bi):
+        tb = cKDTree(xy[bi])
+        d = tc.sparse_distance_matrix(tb, eps, output_type="ndarray")
+        if len(d):
+            best = np.full(len(bi), np.iinfo(np.int64).max, dtype=np.int64)
+            np.minimum.at(best, d["j"], lab[ci][d["i"]])
+            hit = best != np.iinfo(np.int64).max
+            lab[bi[hit]] = best[hit]
+    return lab
 
 
 # ---------------------------------------------------------------- circulos
@@ -75,7 +119,7 @@ def circles_in_slice(xy, p, rng):
     """Todos os circulos validos de uma fatia (ate max_circles_per_cluster por aglomerado)."""
     if len(xy) < p.cluster_min_samples:
         return []
-    lab = DBSCAN(eps=p.cluster_eps, min_samples=p.cluster_min_samples).fit_predict(xy)
+    lab = dbscan(xy, p.cluster_eps, p.cluster_min_samples)
     out = []
     for c in np.unique(lab[lab >= 0]):
         pts = xy[lab == c]

@@ -1,0 +1,21 @@
+[project]
+name = "mangue-tls"
+version = "0.3.0.dev0"
+description = "MangueTLS: fustes e DAP de manguezal a partir de nuvens TLS"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=1.24", "scipy>=1.10", "pandas>=2.0", "matplotlib>=3.7",
+  "laspy[lazrs]>=2.5", "e57>=0.2", "fastapi>=0.110", "uvicorn>=0.27",
+]
+
+[project.optional-dependencies]
+relatorio = ["reportlab>=4.0", "Pillow>=10.0", "openpyxl>=3.1"]
+teste = ["pytest>=8.0"]
+
+[tool.setuptools]
+packages = ["tls_mangue"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["dados_reais: usa nuvens reais; ignorado sem a variavel de ambiente MANGUE_BANCADA"]

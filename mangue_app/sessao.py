@@ -15,6 +15,7 @@ from tls_mangue.stems import detect_stems, _stem_height
 
 SPECIES = ["?", "Rh", "Av", "Lg"]
 CONDS = ["?", "v", "m"]  # ? = nao classificado, v = viva, m = morta
+LIMITE_LACUNA_SOLO = 0.30  # acima dessa fracao de celulas do MDT sem ponto do chao, o solo da aviso
 
 
 def rect_corners(cx, cy, w, h, ang_deg):
@@ -22,6 +23,45 @@ def rect_corners(cx, cy, w, h, ang_deg):
     pts = np.array([[-w/2, -h/2], [w/2, -h/2], [w/2, h/2], [-w/2, h/2]])
     R = np.array([[c, -s], [s, c]])
     return pts @ R.T + np.array([cx, cy])
+
+
+def area_poligono(pts):
+    """Area (m2) de um poligono simples pela formula do cadarco."""
+    p = np.asarray(pts, float)
+    return 0.5 * abs(float(np.dot(p[:, 0], np.roll(p[:, 1], -1)) - np.dot(p[:, 1], np.roll(p[:, 0], -1))))
+
+
+def _cruza(a, b, c, d):
+    """Os segmentos ab e cd se cruzam (de verdade, nao so nas pontas)?"""
+    def o(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    return o(a, b, c) * o(a, b, d) < 0 and o(c, d, a) * o(c, d, b) < 0
+
+
+def valida_poligono(pts):
+    """Poligono simples com 3 a 500 vertices finitos e area util. Retorna array (n,2) ou levanta ErroSessao (422)."""
+    try:
+        p = np.asarray(pts, float)
+    except (TypeError, ValueError):
+        raise ErroSessao("O poligono do recorte tem coordenadas que nao sao numeros.", 422)
+    if p.ndim != 2 or p.shape[1] != 2 or not np.isfinite(p).all():
+        raise ErroSessao("O poligono do recorte precisa ser uma lista de pontos [x, y] com numeros validos.", 422)
+    if len(p) > 1 and np.allclose(p[0], p[-1]):
+        p = p[:-1]  # vertice final repetido (CSV fechado)
+    if len(p) < 3:
+        raise ErroSessao("O poligono do recorte precisa de pelo menos 3 vertices.", 422)
+    if len(p) > 500:
+        raise ErroSessao("O poligono do recorte tem vertices demais (maximo 500).", 422)
+    if area_poligono(p) < 0.5:
+        raise ErroSessao("O poligono do recorte tem area quase nula (menos de 0,5 m2). Confira os vertices.", 422)
+    n = len(p)
+    for i in range(n):
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            if _cruza(p[i], p[(i + 1) % n], p[j], p[(j + 1) % n]):
+                raise ErroSessao("O poligono do recorte se cruza (arestas que passam uma pela outra). Refaca os vertices na ordem em volta da parcela.", 422)
+    return p
 
 
 def fit_circle(xy, iters=4):
@@ -76,6 +116,8 @@ class Sessao:
         self.stems = []          # lista de dicts
         self.log = []            # correcoes do usuario
         self._desfazer = []      # pilha de estados anteriores (arvores e recorte)
+        self.estacoes = None     # (k,2) posicoes das estacoes no sistema local (so E57 com pose); None = sem informacao
+        self.lacuna_solo = None  # fracao das celulas do MDT, dentro do recorte, sem ponto do chao
         self.solo_pendente = False  # True depois de reabrir um projeto: xyz_n e o MDT ainda nao foram refeitos
 
     # ---------- 1. carregar ----------
@@ -88,6 +130,7 @@ class Sessao:
         else:
             loc, origin = self._ler_em_processo(path, thin, cache)
         self.origin = origin
+        self.estacoes = self._estacoes_locais(path, origin)
         self.raw = loc
         self.disp = self._subamostra(self.raw, n_tela)
         c = self.raw[:, :2]
@@ -126,27 +169,67 @@ class Sessao:
         return xyz[np.sort(rng.choice(len(xyz), n_max, replace=False))]
 
     # ---------- 2. recorte ----------
+    # O recorte e um retangulo girado (cx, cy, w, h, ang) ou, se crop["poligono"] existir, um poligono simples qualquer
+    # (desenhado na tela ou lido de um CSV de cantos). Nos dois casos area(), corners() e mask() valem.
     def corners(self):
         c = self.crop
+        if c.get("poligono"):
+            return np.asarray(c["poligono"], float)
         return rect_corners(c["cx"], c["cy"], c["w"], c["h"], c["ang"])
 
     def area(self):
-        return float(self.crop["w"] * self.crop["h"])
+        c = self.crop
+        if c.get("poligono"):
+            return area_poligono(c["poligono"])
+        return float(c["w"] * c["h"])
 
     def mask(self, xyz, margin=0.0):
         c = self.crop
+        if c.get("poligono"):
+            return self._mask_poligono(xyz, np.asarray(c["poligono"], float), margin)
         a = math.radians(-c["ang"]); cs, sn = math.cos(a), math.sin(a)
         dx, dy = xyz[:, 0] - c["cx"], xyz[:, 1] - c["cy"]
         u, v = dx * cs - dy * sn, dx * sn + dy * cs
         return (np.abs(u) <= c["w"] / 2 + margin) & (np.abs(v) <= c["h"] / 2 + margin)
 
-    def sugerir_recorte(self, area_m2=225.0, quadrado=True):
-        """Janela de area dada que contem mais pontos em altura (>0,5 m acima do 5o percentil de z), buscando posicao e angulo."""
+    @staticmethod
+    def _mask_poligono(xyz, poly, margin=0.0):
+        """Pontos dentro do poligono ou a ate `margin` m das suas arestas. Testa so os pontos da caixa do poligono (+ margem)."""
+        out = np.zeros(len(xyz), bool)
+        lo, hi = poly.min(0) - margin, poly.max(0) + margin
+        cand = np.flatnonzero((xyz[:, 0] >= lo[0]) & (xyz[:, 0] <= hi[0]) & (xyz[:, 1] >= lo[1]) & (xyz[:, 1] <= hi[1]))
+        if not len(cand):
+            return out
+        q = np.asarray(xyz[cand, :2], float)
+        dentro = MplPath(poly).contains_points(q)
+        if margin > 0:
+            resto = np.flatnonzero(~dentro)
+            if len(resto):
+                d = np.full(len(resto), np.inf)
+                a, b = poly, np.roll(poly, -1, axis=0)
+                for p0, p1 in zip(a, b):
+                    e = p1 - p0
+                    t = np.clip(((q[resto] - p0) @ e) / max(float(e @ e), 1e-12), 0.0, 1.0)
+                    d = np.minimum(d, np.hypot(*(q[resto] - (p0 + t[:, None] * e)).T))
+                dentro[resto[d <= margin]] = True
+        out[cand] = dentro
+        return out
+
+    def sugerir_recorte(self, area_m2=225.0, quadrado=True, d_ok=12.0):
+        """Janela quadrada de area dada que reune mais pontos acima do solo, buscando posicao e angulo (0 a 85 graus).
+        Cada ponto pesa pela densidade e pela distancia horizontal a estacao mais proxima (self.estacoes, so E57 com pose):
+        peso 1 ate d_ok m e queda exponencial depois (longe da estacao o fuste fica mal amostrado). Sem estacoes, so densidade.
+        Levanta ErroSessao se a nuvem nao tem pontos acima do solo ou e menor que a janela."""
         xyz = self.disp
         z0 = np.percentile(xyz[:, 2], 5)
         up = xyz[xyz[:, 2] > z0 + 0.5]
         if len(up) < 100:
-            return self.crop
+            raise ErroSessao("Nao ha pontos acima do solo suficientes para sugerir um recorte.", 422)
+        peso = None
+        if self.estacoes is not None and len(self.estacoes):
+            from scipy.spatial import cKDTree
+            d, _ = cKDTree(np.asarray(self.estacoes, float)).query(up[:, :2])
+            peso = np.where(d <= d_ok, 1.0, np.exp(-(d - d_ok) / d_ok))
         L = math.sqrt(area_m2)
         best = None
         cx0, cy0 = np.median(up[:, 0]), np.median(up[:, 1])
@@ -154,7 +237,7 @@ class Sessao:
             a = math.radians(-ang); cs, sn = math.cos(a), math.sin(a)
             u = (up[:, 0] - cx0) * cs - (up[:, 1] - cy0) * sn
             v = (up[:, 0] - cx0) * sn + (up[:, 1] - cy0) * cs
-            H, ue, ve = np.histogram2d(u, v, bins=[np.arange(u.min(), u.max() + 0.5, 0.5), np.arange(v.min(), v.max() + 0.5, 0.5)])
+            H, ue, ve = np.histogram2d(u, v, bins=[np.arange(u.min(), u.max() + 0.5, 0.5), np.arange(v.min(), v.max() + 0.5, 0.5)], weights=peso)
             k = max(1, int(round(L / 0.5)))
             cs2 = H.cumsum(0).cumsum(1)
             cs2 = np.pad(cs2, ((1, 0), (1, 0)))
@@ -168,9 +251,34 @@ class Sessao:
                 cx = cx0 + uc * math.cos(a2) - vc * math.sin(a2)
                 cy = cy0 + uc * math.sin(a2) + vc * math.cos(a2)
                 best = (S[i, j], cx, cy, ang)
+        if best is None:
+            raise ErroSessao("A nuvem e menor que a area pedida para o recorte. Peça uma area menor.", 422)
         _, cx, cy, ang = best
         self.crop = dict(cx=float(cx), cy=float(cy), w=L, h=L, ang=float(ang))
         return self.crop
+
+    @staticmethod
+    def estacoes_do_arquivo(path):
+        """Posicoes (x, y) das estacoes na nuvem, no sistema do arquivo, a partir da pose de cada scan do E57
+        (tls_mangue.e57_stream.listar_scans). None para fontes sem estacoes (LAS, LAZ, XYZ...) ou se a leitura falhar."""
+        p = Path(path)
+        if p.suffix.lower() != ".e57" or not p.exists():
+            return None
+        try:
+            from tls_mangue.e57_stream import listar_scans
+            pos = []
+            for sc in listar_scans(str(p)):
+                pose = sc.get("pose_rt")
+                t = np.zeros(3) if pose is None else np.asarray(pose[1], float)  # sem pose = scanner na origem
+                pos.append(t[:2])
+            return np.array(pos) if pos else None
+        except Exception:
+            return None
+
+    @classmethod
+    def _estacoes_locais(cls, path, origin):
+        est = cls.estacoes_do_arquivo(path)
+        return None if est is None else est - np.asarray(origin)[:2]
 
     # ---------- 3. solo e altura ----------
     def solo(self, progress=None):
@@ -179,32 +287,80 @@ class Sessao:
         m = self.mask(self.raw, margin=1.0)
         xyz = self.raw[m].astype(np.float64)
         if len(xyz) < 1000:
-            raise ErroSessao("Poucos pontos dentro do recorte. Ajuste a parcela.", 422)
+            raise ErroSessao("Poucos pontos dentro do recorte. Ajuste o recorte para cobrir a parcela.", 422)
         progress(0.1, "Limpando a nuvem do recorte")
         xyz, rep_pre = preprocess(xyz, p)
+        if len(xyz) < 100:
+            raise ErroSessao("Nao foi possivel estimar o solo neste recorte: a limpeza da nuvem descartou quase todos os pontos (nuvem esparsa demais). "
+                             "Confira o recorte e o voxel.", 422)
         progress(0.4, "Calculando o modelo digital do terreno (MDT)")
         try:
             dtm, rep_g, _ = build_dtm(xyz, p)
-        except RuntimeError as e:
-            raise ErroSessao("Nao foi possivel estimar o solo neste recorte (poucos pontos do chao). Ajuste o recorte ou os parametros do solo. Detalhe: " + str(e), 422)
+        except (RuntimeError, ValueError) as e:
+            raise ErroSessao("Nao foi possivel estimar o solo neste recorte: quase nao ha pontos do chao (a nuvem nao alcancou o chao ou o recorte esta fora da parcela). "
+                             "Mova ou aumente o recorte, ou confira o voxel. Detalhe: " + str(e), 422)
         progress(0.8, "Normalizando a altura")
         zn, keep = normalize_height(xyz, dtm, p)
         xyz, zn = xyz[keep], zn[keep]
         self.xyz_ground = xyz
         self.xyz_n = np.column_stack([xyz[:, 0], xyz[:, 1], zn])
         self.dtm = dtm
+        self.lacuna_solo = self._lacuna_solo()
         self.report = dict(pre=rep_pre, ground=rep_g)
         self.solo_pendente = False
         return self.report
 
-    def mdt_malha(self, step=0.25):
+    def _lacuna_solo(self):
+        """Fracao das celulas do MDT (grade de ground_cell m), dentro do recorte, sem ponto do chao: menos de
+        ground_min_points pontos a ate 0,3 m do MDT. Nessas celulas o solo e interpolado, nao medido."""
+        p = self.p
         c = self.corners()
-        xs = np.arange(c[:, 0].min(), c[:, 0].max() + step, step); ys = np.arange(c[:, 1].min(), c[:, 1].max() + step, step)
+        lo, hi = c.min(0), c.max(0)
+        cel = p.ground_cell
+        nx, ny = max(1, int(math.ceil((hi[0] - lo[0]) / cel))), max(1, int(math.ceil((hi[1] - lo[1]) / cel)))
+        gx, gy = np.meshgrid(lo[0] + (np.arange(nx) + 0.5) * cel, lo[1] + (np.arange(ny) + 0.5) * cel, indexing="ij")
+        centros = np.column_stack([gx.ravel(), gy.ravel(), np.zeros(gx.size)])
+        dentro = self.mask(centros)
+        if not dentro.any():
+            return None
+        P = self.xyz_n
+        chao = P[(P[:, 2] <= 0.3) & self.mask(P)]
+        ix = np.clip(((chao[:, 0] - lo[0]) / cel).astype(int), 0, nx - 1)
+        iy = np.clip(((chao[:, 1] - lo[1]) / cel).astype(int), 0, ny - 1)
+        cont = np.bincount(ix * ny + iy, minlength=nx * ny)
+        return float(np.mean(cont[dentro] < p.ground_min_points))
+
+    def aviso_solo(self, limite=LIMITE_LACUNA_SOLO):
+        """Texto de aviso (portugues) se a lacuna do solo passa do limite; senao None."""
+        if self.lacuna_solo is None or self.lacuna_solo <= limite:
+            return None
+        return (f"Mais de {int(round(100 * limite))}% das celulas do MDT ({100 * self.lacuna_solo:.0f}%) nao tem ponto do chao dentro do recorte: "
+                "o solo ali foi interpolado, nao medido. Confira o MDT na vista, ajuste o recorte para fugir da area sem chao "
+                "e desconfie das alturas e dos DAP nessa parte.")
+
+    def mdt_malha(self, step=0.25, max_celulas=10000):
+        """Malha regular do MDT sobre o recorte: (X, Y, Z) com NaN fora do recorte. O passo cresce se a malha passar de max_celulas."""
+        c = self.corners()
+        lo, hi = c.min(0), c.max(0)
+        step = max(step, math.sqrt(float(np.prod(hi - lo)) / max_celulas))
+        xs = np.arange(lo[0], hi[0] + step, step); ys = np.arange(lo[1], hi[1] + step, step)
         X, Y = np.meshgrid(xs, ys)
         Z = self.dtm(X.ravel(), Y.ravel()).reshape(X.shape)
         dentro = self.mask(np.column_stack([X.ravel(), Y.ravel(), np.zeros(X.size)])).reshape(X.shape)
         Z = np.where(dentro, Z, np.nan)  # recorte girado: nao desenha o solo extrapolado fora da parcela
         return X, Y, Z
+
+    def resumo_solo(self):
+        """O que a tela precisa depois do solo: malha do MDT (baixa resolucao), estatisticas da altura normalizada e o aviso."""
+        X, Y, Z = self.mdt_malha()
+        h = self.xyz_n[:, 2]
+        q = np.percentile(h[::max(1, len(h) // 200000)], [50, 95, 99.9])
+        step = float(X[0, 1] - X[0, 0]) if X.shape[1] > 1 else 0.0
+        return dict(
+            mdt=dict(x0=float(X[0, 0]), y0=float(Y[0, 0]), passo=step, nx=int(X.shape[1]), ny=int(X.shape[0]),
+                     z=Z.ravel().tolist(), z_min=float(np.nanmin(Z)), z_max=float(np.nanmax(Z))),  # z em linhas (y) e colunas (x): z[j * nx + i]
+            altura=dict(p50_m=float(q[0]), p95_m=float(q[1]), max_m=float(q[2])),
+            lacuna_solo=self.lacuna_solo, aviso=self.aviso_solo(), pontos=int(len(self.xyz_n)))
 
     # ---------- 4. troncos ----------
     def detectar(self, progress=None):
@@ -293,18 +449,28 @@ class Sessao:
 
     # ---------- desfazer, recorte e estado do projeto (novos) ----------
     def _empilhar(self):
-        """Guarda o estado atual das arvores antes de uma correcao (desfazer ilimitado na sessao)."""
-        self._desfazer.append((copy.deepcopy(self.stems), len(self.log)))
+        """Guarda o estado atual (arvores e recorte) antes de uma correcao (desfazer ilimitado na sessao)."""
+        self._desfazer.append((copy.deepcopy(self.stems), len(self.log), copy.deepcopy(self.crop)))
 
     def desfazer(self):
-        """Volta um passo. Retorna a acao desfeita (dict do historico) ou None se nao ha o que desfazer."""
+        """Volta um passo (correcao de arvore ou mudanca de recorte). Retorna a acao desfeita (dict do historico) ou None."""
         if not self._desfazer:
             return None
-        self.stems, n_log = self._desfazer.pop()
+        self.stems, n_log, crop = self._desfazer.pop()
         desfeitas = self.log[n_log:]
         del self.log[n_log:]
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="desfazer", desfeitas=len(desfeitas)))
+        if crop != self.crop:
+            self.crop = crop
+            self._invalida_solo()
         return desfeitas[-1] if desfeitas else dict(acao="?")
+
+    def _invalida_solo(self):
+        """O solo calculado era de outro recorte: descarta e marca para refazer sob demanda."""
+        tinha = self.xyz_n is not None
+        self.xyz_n = self.xyz_ground = self.dtm = None
+        self.lacuna_solo = None
+        self.solo_pendente = tinha or self.solo_pendente
 
     def garantir_solo(self):
         """Depois de reabrir um projeto, refaz o solo (MDT e altura) na primeira vez que ele for preciso."""
@@ -314,12 +480,29 @@ class Sessao:
             self.solo()
 
     def definir_recorte(self, cx, cy, w, h, ang=0.0):
+        """Recorte retangular (centro, largura, altura, angulo em graus)."""
+        if not all(math.isfinite(v) for v in (cx, cy, w, h, ang)):
+            raise ErroSessao("O recorte tem valores que nao sao numeros.", 422)
         if w <= 0 or h <= 0:
             raise ErroSessao("O recorte precisa ter largura e altura maiores que zero.", 422)
-        self.crop = dict(cx=float(cx), cy=float(cy), w=float(w), h=float(h), ang=float(ang))
-        if self.xyz_n is not None:  # o solo calculado era de outro recorte
-            self.xyz_n = self.xyz_ground = self.dtm = None
-            self.solo_pendente = True
+        return self._aplica_recorte(dict(cx=float(cx), cy=float(cy), w=float(w), h=float(h), ang=float(ang)))
+
+    def definir_poligono(self, pontos):
+        """Recorte poligonal (vertices [x, y] em ordem, sistema local). Serve para o poligono desenhado e para cantos de CSV."""
+        p = valida_poligono(pontos)
+        lo, hi = p.min(0), p.max(0)
+        return self._aplica_recorte(dict(cx=float((lo[0] + hi[0]) / 2), cy=float((lo[1] + hi[1]) / 2), w=float(hi[0] - lo[0]), h=float(hi[1] - lo[1]),
+                                         ang=0.0, poligono=p.tolist()))
+
+    def _aplica_recorte(self, novo):
+        antigo = self.crop
+        if novo == antigo:
+            return self.crop
+        self._empilhar()
+        self.crop = novo
+        self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="recorte", area_m2=round(self.area(), 2), poligono=bool(novo.get("poligono"))))
+        if self.xyz_n is not None:
+            self._invalida_solo()
         return self.crop
 
     def estado(self):
@@ -328,7 +511,7 @@ class Sessao:
         return dict(versao=1, recorte=self.crop, arvores=stems, correcoes=self.log)
 
     def restaurar(self, d):
-        self.crop = dict(d["recorte"])
+        self.crop = dict(d["recorte"])  # com ou sem "poligono" (projetos antigos so tem o retangulo)
         self.stems = []
         for s in d.get("arvores", []):
             s = dict(s)

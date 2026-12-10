@@ -34,7 +34,7 @@ HOST = "127.0.0.1"
 PORTA_PADRAO = 8765
 LIMITE_AMOSTRA = int(os.environ.get("MANGUE_AMOSTRA_MAX", 3_000_000))  # maximo de pontos que a tela recebe de uma vez
 FORMATOS = (".las", ".laz", ".e57", ".xyz", ".pts", ".txt", ".csv")
-MODOS = ("altura", "rgb", "intensidade", "arvore", "classe")
+MODOS = ("altura", "altura_norm", "rgb", "intensidade", "arvore", "classe")
 WEB = Path(__file__).resolve().parent / "web"
 
 
@@ -153,7 +153,8 @@ class RecorteIn(BaseModel):
     w: Optional[float] = None
     h: Optional[float] = None
     ang: float = 0.0
-    cantos: Optional[List[List[float]]] = None  # 4 cantos [[x, y], ...] em ordem (retangulo, eventualmente girado)
+    cantos: Optional[List[List[float]]] = None  # 4 cantos [[x, y], ...] em ordem (quadrilatero exato, ex.: CSV da parcela)
+    poligono: Optional[List[List[float]]] = None  # poligono desenhado: 3 a 500 vertices [[x, y], ...]
     coordenadas: Literal["local", "utm"] = "local"
 
 
@@ -196,6 +197,10 @@ def _empacota(sess, xyz, valores, modo, total, n_pedido):
 def _valores(sess, xyz, modo, zlim):
     if modo == "altura":
         return _quantiza(xyz[:, 2], *zlim)
+    if modo == "altura_norm":  # altura acima do solo (0 a 20 m); sem MDT calculado, cai para zeros
+        if sess.dtm is None:
+            return np.zeros(len(xyz), np.uint8)
+        return _quantiza(xyz[:, 2] - sess.dtm(xyz[:, 0], xyz[:, 1]), 0.0, 20.0)
     if modo == "arvore":  # 0 = sem arvore; 1..255 = numero da arvore (volta ao 1 depois de 255)
         v = np.zeros(len(xyz), np.uint8)
         for s in sess.stems:
@@ -270,7 +275,7 @@ def criar_app(projetos=None, nuvem_inicial=None):
     def descreve_recorte(s):
         c = s.corners()
         dentro = int(s.mask(s.raw).sum()) if s.raw is not None else 0
-        return limpa(dict(s.crop, area_m2=s.area(), cantos=c.tolist(), pontos_dentro=dentro))
+        return limpa(dict(s.crop, poligono=s.crop.get("poligono"), area_m2=s.area(), cantos=c.tolist(), pontos_dentro=dentro))
 
     # ---- projeto
     @app.get("/api/inicio")
@@ -337,7 +342,7 @@ def criar_app(projetos=None, nuvem_inicial=None):
     @app.get("/api/nuvem/regiao")
     def nuvem_regiao(x0: float, y0: float, x1: float, y1: float, n: int = LIMITE_AMOSTRA, modo: str = "altura"):
         s = sessao()
-        if modo not in ("altura", "arvore", "classe"):
+        if modo not in ("altura", "altura_norm", "arvore", "classe"):
             raise ErroApi(400, f"Modo nao disponivel para regiao: {modo}.")
         n = max(1, min(int(n), LIMITE_AMOSTRA))
         xa, xb, ya, yb = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
@@ -354,17 +359,18 @@ def criar_app(projetos=None, nuvem_inicial=None):
         p = estado.exige_projeto()
         s = p.sessao
         with estado.trava:
-            if d.cantos is not None:
-                c = np.array(d.cantos, float)
-                if c.shape != (4, 2):
+            if d.cantos is not None or d.poligono is not None:
+                pts = d.cantos if d.cantos is not None else d.poligono
+                if d.cantos is not None and len(pts) != 4:
                     raise ErroApi(422, "Informe exatamente 4 cantos [x, y] para o recorte.")
+                c = np.array(pts, float) if all(len(v) == 2 for v in pts) else None
+                if c is None:
+                    raise ErroApi(422, "Cada vertice do recorte precisa ter [x, y].")
                 if d.coordenadas == "utm":
                     c = c - s.origin[:2]
-                cx, cy = c.mean(0)
-                e1, e2 = c[1] - c[0], c[2] - c[1]
-                s.definir_recorte(cx, cy, float(np.hypot(*e1)), float(np.hypot(*e2)), float(np.degrees(np.arctan2(e1[1], e1[0]))))
+                s.definir_poligono(c)
             elif None in (d.cx, d.cy, d.w, d.h):
-                raise ErroApi(422, "Informe o recorte por centro, largura, altura e angulo (cx, cy, w, h, ang) ou por 4 cantos.")
+                raise ErroApi(422, "Informe o recorte por centro, largura, altura e angulo (cx, cy, w, h, ang), por 4 cantos ou por um poligono.")
             else:
                 cx, cy = d.cx, d.cy
                 if d.coordenadas == "utm":
@@ -381,12 +387,7 @@ def criar_app(projetos=None, nuvem_inicial=None):
         anterior = dict(s.crop)
         try:
             s.sugerir_recorte(area_m2, quadrado)
-            sug = dict(s.crop)
-            if sug == anterior:
-                raise ErroApi(422, "Nao ha pontos acima do solo suficientes para sugerir um recorte.")
             return descreve_recorte(s)
-        except TypeError:
-            raise ErroApi(422, "A nuvem e menor que a area pedida ou nao tem pontos acima do solo para sugerir um recorte.")
         finally:
             s.crop = anterior  # so propoe: quem aplica e o POST /api/recorte
 
@@ -400,7 +401,7 @@ def criar_app(projetos=None, nuvem_inicial=None):
             rep = p.sessao.solo(progresso)
             p.salvar()
             p.registrar("solo", pontos=int(len(p.sessao.xyz_n)))
-            return dict(relatorio=rep, pontos=int(len(p.sessao.xyz_n)))
+            return dict(relatorio=rep, **p.sessao.resumo_solo())
 
         return dict(tarefa=estado.lancar("Solo e altura", trabalho))
 
@@ -485,7 +486,7 @@ def criar_app(projetos=None, nuvem_inicial=None):
             if acao is None:
                 raise ErroApi(409, "Nao ha nada para desfazer.")
             estado.salva()
-        return dict(desfeita=limpa(acao), n_arvores=len(s.stems))
+        return dict(desfeita=limpa(acao), n_arvores=len(s.stems), recorte=descreve_recorte(s))
 
     @app.get("/api/resumo")
     def resumo():

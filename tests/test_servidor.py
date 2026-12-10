@@ -323,5 +323,6 @@ def test_remedir_adicionar_desfazer(nuvem, tmp_path):
     # a propria deteccao e um passo: desfazer a esvazia; depois disso nao ha mais o que desfazer
     assert cli.post("/api/desfazer").status_code == 200
     assert cli.get("/api/arvores").json()["n"] == 0
+    assert cli.post("/api/desfazer").status_code == 200  # o recorte tambem e um passo (Tarefa 5)
     r = cli.post("/api/desfazer")
     assert r.status_code == 409 and "nada" in r.json()["erro"].lower()

@@ -1,0 +1,344 @@
+// Vista 3D da nuvem (THREE.Points). Eixo Z para cima. Coordenadas locais (ver FORMATO.md).
+import * as THREE from "./vendor/three.module.js";
+import { OrbitControls } from "./vendor/OrbitControls.js";
+
+const MODOS = { altura: 0, arvore: 1, classe: 2, fixa: 3 };
+
+const VERT = `
+attribute float valor;
+uniform float uTamanho;
+uniform float uZmin;
+uniform float uZmax;
+uniform vec4 uRect;      // x0 y0 x1 y1 (local): pontos da amostra dentro dele ficam escondidos
+uniform float uRectOn;
+varying float vValor;
+void main() {
+  vValor = valor;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = uTamanho;
+  bool fora = position.z < uZmin || position.z > uZmax;
+  bool escondido = uRectOn > 0.5 && position.x >= uRect.x && position.x <= uRect.z && position.y >= uRect.y && position.y <= uRect.w;
+  if (fora || escondido) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+
+const FRAG = `
+precision mediump float;
+uniform float uModo;
+uniform vec3 uCor;
+varying float vValor;
+vec3 rampa(float t) {
+  // azul -> ciano -> verde -> amarelo -> vermelho
+  t = clamp(t, 0.0, 1.0) * 4.0;
+  vec3 a = vec3(0.15, 0.25, 0.85);
+  vec3 b = vec3(0.10, 0.75, 0.85);
+  vec3 c = vec3(0.20, 0.80, 0.30);
+  vec3 d = vec3(0.95, 0.85, 0.15);
+  vec3 e = vec3(0.85, 0.15, 0.10);
+  if (t < 1.0) return mix(a, b, t);
+  if (t < 2.0) return mix(b, c, t - 1.0);
+  if (t < 3.0) return mix(c, d, t - 2.0);
+  return mix(d, e, t - 3.0);
+}
+vec3 hsv(float h, float s, float v) {
+  vec3 k = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+  return v * mix(vec3(1.0), k, s);
+}
+void main() {
+  vec3 cor;
+  if (uModo < 0.5) cor = rampa(vValor / 255.0);
+  else if (uModo < 1.5) {
+    if (vValor < 0.5) cor = vec3(0.42);
+    else cor = hsv(fract(vValor * 0.61803399), 0.75, 0.95);
+  } else if (uModo < 2.5) {
+    float c = floor(vValor + 0.5);
+    if (c < 0.5) cor = vec3(0.45);
+    else if (c < 1.5) cor = vec3(0.55, 0.38, 0.22);   // solo
+    else if (c < 2.5) cor = vec3(0.25, 0.75, 0.30);   // folhas e galhos
+    else if (c < 3.5) cor = vec3(0.95, 0.55, 0.10);   // tronco
+    else cor = vec3(0.65, 0.35, 0.85);                // raiz
+  } else cor = uCor;
+  gl_FragColor = vec4(cor, 1.0);
+}`;
+
+export function criaVista(container, opc = {}) {
+  const avisa = opc.avisa || (() => {});
+  const api = opc.api;
+  const canvas = document.createElement("canvas");
+  container.appendChild(canvas);
+
+  // WebGL2 primeiro; se nao houver, o three.js (r160) cai para WebGL1.
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+  } catch (e) {
+    avisa("Este navegador ou placa de vídeo não consegue desenhar em 3D (WebGL). Experimente Chrome, Edge ou Firefox atualizados.", "erro");
+    throw e;
+  }
+  renderer.setClearColor(0x14181c, 1);
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+  renderer.setPixelRatio(pixelRatio);
+
+  const cena3 = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 5000);
+  camera.up.set(0, 0, 1);
+  camera.position.set(30, -30, 20);
+  const ctl = new OrbitControls(camera, canvas);
+  ctl.enableDamping = false;
+  ctl.screenSpacePanning = true;
+  ctl.maxPolarAngle = Math.PI;
+
+  const estado = { modo: "altura", tamanho: 2, zmin: -1e9, zmax: 1e9, zlo: 0, zhi: 1, extent: [10, 10, 10] };
+  const camadas = new Map();
+  let sujo = true;
+
+  function material(opcoes = {}) {
+    return new THREE.ShaderMaterial({
+      vertexShader: VERT,
+      fragmentShader: FRAG,
+      uniforms: {
+        uTamanho: { value: opcoes.tamanho || estado.tamanho * pixelRatio },
+        uZmin: { value: estado.zmin },
+        uZmax: { value: estado.zmax },
+        uRect: { value: new THREE.Vector4(0, 0, 0, 0) },
+        uRectOn: { value: 0 },
+        uModo: { value: opcoes.cor ? MODOS.fixa : MODOS[estado.modo] },
+        uCor: { value: new THREE.Color(...(opcoes.cor || [1, 1, 1])) },
+      },
+    });
+  }
+
+  function aplicaUniformes() {
+    for (const c of camadas.values()) {
+      const u = c.points.material.uniforms;
+      u.uZmin.value = estado.zmin;
+      u.uZmax.value = estado.zmax;
+      if (!c.cor) { u.uModo.value = MODOS[estado.modo]; u.uTamanho.value = estado.tamanho * pixelRatio; }
+    }
+    sujo = true;
+  }
+
+  function redimensiona() {
+    const w = container.clientWidth || 800, h = container.clientHeight || 600;
+    renderer.setSize(w, h, false);
+    canvas.style.width = "100%";
+    canvas.style.height = "100%";
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    sujo = true;
+  }
+  new ResizeObserver(redimensiona).observe(container);
+  redimensiona();
+
+  function renderiza() {
+    ctl.update();
+    renderer.render(cena3, camera);
+    sujo = false;
+  }
+  function laco() {
+    if (sujo) renderiza();
+    requestAnimationFrame(laco);
+  }
+  ctl.addEventListener("change", () => { sujo = true; });
+  requestAnimationFrame(laco);
+
+  // ---------------------------------------------------------------- camadas
+  const cena = {
+    THREE, camera, controles: ctl, renderer, canvas, estado,
+    renderiza, pedeQuadro: () => { sujo = true; },
+
+    // dados: {xyz: Float32Array, valor?: Uint8Array, cor?: [r,g,b] (0-1), tamanho?: px, escondeRect?: bool, ignoraClip?: bool}
+    adicionaCamada(nome, dados) {
+      cena.removeCamada(nome);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(dados.xyz, 3));
+      const n = dados.xyz.length / 3;
+      const valor = dados.valor || new Uint8Array(n);
+      g.setAttribute("valor", new THREE.BufferAttribute(valor, 1, false));
+      const pts = new THREE.Points(g, material({ cor: dados.cor, tamanho: dados.tamanho && dados.tamanho * pixelRatio }));
+      pts.frustumCulled = false;
+      cena3.add(pts);
+      camadas.set(nome, { points: pts, xyz: dados.xyz, n, cor: dados.cor, cab: dados.cab });
+      aplicaUniformes();
+      return pts;
+    },
+    removeCamada(nome) {
+      const c = camadas.get(nome);
+      if (!c) return;
+      cena3.remove(c.points);
+      c.points.geometry.dispose();
+      c.points.material.dispose();
+      camadas.delete(nome);
+      sujo = true;
+    },
+    temCamada: (nome) => camadas.has(nome),
+    camada: (nome) => camadas.get(nome),
+    objetos3d: cena3, // para a Tarefa 5/6 adicionarem linhas, cilindros etc. (THREE.Object3D)
+
+    setModoCor(modo) {
+      if (!(modo in MODOS) || modo === "fixa") throw new Error(`Modo de cor desconhecido: ${modo}`);
+      estado.modo = modo;
+      aplicaUniformes();
+    },
+    setTamanho(px) { estado.tamanho = px; aplicaUniformes(); },
+    // Recorte por altura em z local (mesma unidade das coordenadas da nuvem). Sem argumentos, desfaz.
+    setClipAltura(zmin = -1e9, zmax = 1e9) {
+      estado.zmin = zmin; estado.zmax = zmax;
+      aplicaUniformes();
+    },
+
+    // Quadro que enquadra a camada (ou todas): ponto central e distancia
+    enquadra() {
+      const box = new THREE.Box3();
+      for (const c of camadas.values()) {
+        if (c.cor) continue;
+        const a = c.xyz;
+        const passo = Math.max(1, Math.floor(c.n / 50000));
+        for (let i = 0; i < c.n; i += passo) box.expandByPoint(new THREE.Vector3(a[3 * i], a[3 * i + 1], a[3 * i + 2]));
+      }
+      if (box.isEmpty()) return;
+      const centro = box.getCenter(new THREE.Vector3());
+      const tam = box.getSize(new THREE.Vector3());
+      estado.zlo = box.min.z; estado.zhi = box.max.z;
+      const raio = Math.max(tam.x, tam.y, tam.z, 1);
+      ctl.target.copy(centro);
+      camera.position.set(centro.x + raio * 0.9, centro.y - raio * 0.9, centro.z + raio * 0.7);
+      camera.near = raio / 1000; camera.far = raio * 50;
+      camera.updateProjectionMatrix();
+      ctl.minDistance = 0.5; ctl.maxDistance = raio * 10;
+      ctl.update();
+      sujo = true;
+      if (cena.aoEnquadrar) cena.aoEnquadrar({ zlo: box.min.z, zhi: box.max.z, tam: tam.toArray() });
+    },
+    olhaDeCima() {
+      const d = camera.position.distanceTo(ctl.target);
+      camera.position.set(ctl.target.x, ctl.target.y - d * 0.001, ctl.target.z + d);
+      ctl.update();
+      sujo = true;
+    },
+
+    // Ponto mais proximo do raio do clique (x,y em pixels do canvas). Devolve {x,y,z} local ou null.
+    pega(px, py) {
+      const r = canvas.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((px) / r.width) * 2 - 1, -((py) / r.height) * 2 + 1);
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(ndc, camera);
+      const o = ray.ray.origin, d = ray.ray.direction;
+      const tanPx = Math.tan((camera.fov * Math.PI) / 360) * 2 / r.height * 5; // 5 px de tolerancia
+      let melhor = null, tMelhor = Infinity;
+      for (const c of camadas.values()) {
+        if (c.cor) continue;
+        const a = c.xyz;
+        for (let i = 0; i < c.n; i++) {
+          const x = a[3 * i] - o.x, y = a[3 * i + 1] - o.y, z = a[3 * i + 2] - o.z;
+          const zz = a[3 * i + 2];
+          if (zz < estado.zmin || zz > estado.zmax) continue;
+          const t = x * d.x + y * d.y + z * d.z;
+          if (t <= 0 || t >= tMelhor) continue;
+          const perp2 = x * x + y * y + z * z - t * t;
+          const lim = t * tanPx;
+          if (perp2 < lim * lim) { tMelhor = t; melhor = i; melhorC = a; }
+        }
+      }
+      return melhor === null ? null : { x: melhorC[3 * melhor], y: melhorC[3 * melhor + 1], z: melhorC[3 * melhor + 2] };
+    },
+
+    // Mede quadros por segundo girando a camera (para o registro de desempenho).
+    medeFps(segundos = 5) {
+      return new Promise((resolve) => {
+        const t0 = performance.now(), dts = [];
+        let ult = t0;
+        function q(agora) {
+          dts.push(agora - ult); ult = agora;
+          const ang = 0.01;
+          const p = camera.position.clone().sub(ctl.target);
+          const c = Math.cos(ang), s = Math.sin(ang);
+          camera.position.set(ctl.target.x + p.x * c - p.y * s, ctl.target.y + p.x * s + p.y * c, ctl.target.z + p.z);
+          renderiza();
+          if (agora - t0 < segundos * 1000) requestAnimationFrame(q);
+          else {
+            dts.shift();
+            const ord = dts.slice().sort((a, b) => a - b);
+            const med = dts.reduce((a, b) => a + b, 0) / dts.length;
+            resolve({ quadros: dts.length, fps: 1000 / med, pior_ms: ord[ord.length - 1], p95_ms: ord[Math.floor(ord.length * 0.95)], pontos: [...camadas.values()].reduce((a, c) => a + c.n, 0) });
+          }
+        }
+        requestAnimationFrame(q);
+      });
+    },
+  };
+  let melhorC = null;
+
+  // ---------------------------------------------------------------- carga da nuvem
+  let amostraCab = null;
+  let sinalAmostra = null, sinalRegiao = null, temporizador = null;
+  const modosServidor = ["altura", "arvore", "classe"];
+
+  cena.carregaAmostra = async function (n = 3000000, reenquadra = true) {
+    if (sinalAmostra) sinalAmostra.abort();
+    sinalAmostra = new AbortController();
+    cena.removeCamada("regiao");
+    const modo = estado.modo;
+    const r = await api.amostra(n, modo, sinalAmostra.signal);
+    amostraCab = r.cab;
+    cena.adicionaCamada("amostra", r);
+    estado.extent = r.cab.extent;
+    estado.origin = r.cab.origin;
+    if (reenquadra) cena.enquadra();
+    aplicaUniformes();
+    if (cena.aoCarregar) cena.aoCarregar(r.cab);
+    return r.cab;
+  };
+
+  // Ao mudar o modo de cor, o servidor recalcula o campo valor (mesma ordem dos pontos).
+  cena.trocaModo = async function (modo) {
+    if (!modosServidor.includes(modo)) throw new Error(`O modo "${modo}" não está disponível.`);
+    const ant = estado.modo;
+    estado.modo = modo;
+    if (!camadas.has("amostra")) { aplicaUniformes(); return; }
+    try {
+      await cena.carregaAmostra(3000000, false);
+    } catch (e) {
+      estado.modo = ant;
+      aplicaUniformes();
+      throw e;
+    }
+  };
+
+  // Regioes: se a amostra nao tem todos os pontos e a camera esta perto, busca os pontos do retangulo visivel.
+  async function carregaRegiao() {
+    if (!amostraCab || !camadas.has("amostra")) return;
+    if (amostraCab.n >= amostraCab.total) return; // a amostra ja tem todos
+    const dist = camera.position.distanceTo(ctl.target);
+    const meia = dist * Math.tan((camera.fov * Math.PI) / 360) * Math.max(camera.aspect, 1);
+    const ex = estado.extent;
+    if (meia * 2 > 0.45 * Math.max(ex[0], ex[1])) { // longe: so a amostra
+      cena.removeCamada("regiao");
+      camadas.get("amostra").points.material.uniforms.uRectOn.value = 0;
+      sujo = true;
+      return;
+    }
+    const cx = ctl.target.x, cy = ctl.target.y;
+    const rect = [cx - meia, cy - meia, cx + meia, cy + meia];
+    if (sinalRegiao) sinalRegiao.abort();
+    sinalRegiao = new AbortController();
+    try {
+      const r = await api.regiao(...rect, 2000000, estado.modo, sinalRegiao.signal);
+      cena.adicionaCamada("regiao", r);
+      const u = camadas.get("amostra").points.material.uniforms;
+      u.uRect.value.set(...rect);
+      u.uRectOn.value = 1;
+      cena.regiaoAtual = { rect, n: r.cab.n, total: r.cab.total };
+      if (cena.aoRegiao) cena.aoRegiao(cena.regiaoAtual);
+      sujo = true;
+    } catch (e) {
+      if (e.name !== "AbortError") avisa(e.message, "erro");
+    }
+  }
+  ctl.addEventListener("end", () => {
+    clearTimeout(temporizador);
+    temporizador = setTimeout(carregaRegiao, 350);
+  });
+
+  return cena;
+}

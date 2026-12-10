@@ -2,10 +2,51 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MangueTLS</title>
+<link rel="stylesheet" href="estilos.css">
 </head>
 <body>
-<h1>MangueTLS</h1>
-<p>Servidor local em funcionamento. A interface (Tarefa 4) ainda nao foi instalada.</p>
+<header id="topo">
+  <div id="marca">MangueTLS</div>
+  <nav id="passos" aria-label="Passos"></nav>
+  <div id="projeto-nome" title="Projeto aberto">Nenhuma nuvem aberta</div>
+</header>
+<main>
+  <aside id="lateral">
+    <section id="ajuda" aria-live="polite"></section>
+    <section id="painel"></section>
+  </aside>
+  <section id="vista-area">
+    <div id="vista"></div>
+    <div id="barra-vista" role="toolbar" aria-label="Controles da vista 3D">
+      <div class="grupo" id="g-cor">
+        <span class="rotulo">Cor por</span>
+        <button data-modo="altura" class="ativo">Altura</button>
+        <button data-modo="arvore">Árvore</button>
+        <button data-modo="classe">Classe</button>
+        <button data-modo="rgb" class="indisp">Cor real</button>
+        <button data-modo="intensidade" class="indisp">Intensidade</button>
+      </div>
+      <div class="grupo">
+        <span class="rotulo" title="Esconde os pontos acima e abaixo da faixa, para ver os troncos sem a copa">Faixa de altura</span>
+        <input id="clip-min" type="range" min="0" max="100" step="0.1" value="0" aria-label="Altura mínima">
+        <input id="clip-max" type="range" min="0" max="100" step="0.1" value="100" aria-label="Altura máxima">
+        <output id="clip-txt">tudo</output>
+        <button id="clip-reset" title="Mostrar todas as alturas">Tudo</button>
+      </div>
+      <div class="grupo">
+        <span class="rotulo">Ponto</span>
+        <input id="tam" type="range" min="1" max="6" step="0.5" value="2" aria-label="Tamanho do ponto">
+        <button id="v-cima" title="Olhar a parcela de cima">De cima</button>
+        <button id="v-enq" title="Enquadrar a nuvem">Enquadrar</button>
+      </div>
+    </div>
+    <div id="vista-info"></div>
+    <div id="vazio">Abra uma nuvem no passo 1 para vê-la aqui.</div>
+  </section>
+</main>
+<div id="avisos" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
 </body>
 </html>

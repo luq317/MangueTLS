@@ -7,8 +7,10 @@ laspy[lazrs]>=2.5
 e57>=0.2
 fastapi>=0.110
 uvicorn>=0.27
-# Testes
+# Testes (httpx e anyio sao necessarios ao TestClient do FastAPI)
 pytest>=8.0
+httpx>=0.27
+anyio>=4.0
 # Opcionais (relatorio em PDF e planilha de campo); o motor funciona sem eles
 # reportlab>=4.0
 # Pillow>=10.0

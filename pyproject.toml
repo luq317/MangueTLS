@@ -10,10 +10,10 @@ dependencies = [
 
 [project.optional-dependencies]
 relatorio = ["reportlab>=4.0", "Pillow>=10.0", "openpyxl>=3.1"]
-teste = ["pytest>=8.0"]
+teste = ["pytest>=8.0", "httpx>=0.27", "anyio>=4.0"]
 
 [tool.setuptools]
-packages = ["tls_mangue"]
+packages = ["tls_mangue", "mangue_app"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

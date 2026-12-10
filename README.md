@@ -38,7 +38,9 @@ Carregar nuvem, recortar a parcela, calcular solo e altura, detectar árvores e 
 
 ## Instalação
 
-Precisa de Python 3.10, 3.11 ou 3.12. Windows, macOS e Linux.
+Precisa de Python 3.11 ou 3.12 (Windows e macOS; no Linux, use o passo manual). Para quem não usa terminal, veja o [LEIA-ME.md](LEIA-ME.md): duplo clique em `instalar/instalar_e_abrir.bat` (Windows) ou `instalar/instalar_e_abrir.command` (Mac). Na primeira vez criam um ambiente próprio na pasta do usuário (sem administrador), instalam `requirements.txt` e abrem o app; depois só abrem. O ambiente é refeito se `requirements.txt` mudar.
+
+Manual:
 
 ```bash
 git clone https://github.com/luq317/MangueTLS.git
@@ -47,8 +49,6 @@ python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
-
-No macOS também é possível dar duplo clique em `scripts/abrir_mac.command`, que cria o ambiente na primeira vez e abre a janela.
 
 ## Uso
 

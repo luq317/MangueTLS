@@ -189,3 +189,20 @@ def test_mimetypes_fixos(monkeypatch):
         assert r.status_code == 200, url
         assert r.headers["content-type"].split(";")[0] == tipo, (url, r.headers["content-type"])
     assert mimetypes.guess_type("x.mjs")[0] == "text/javascript"
+
+
+def test_exportacao_serve_arquivos_so_da_pasta(projeto):
+    cli, pasta, _ = projeto
+    j = espera(cli, cli.post("/api/exportar", json={}))
+    assert j["estado"] == "concluida", j
+    nome = Path(j["resultado"]["arquivos"]["relatorio_html"]).name
+    r = cli.get(f"/api/exportacao/{nome}")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    pdf = Path(j["resultado"]["arquivos"]["relatorio_pdf"]).name
+    r = cli.get(f"/api/exportacao/{pdf}")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.content[:5] == b"%PDF-"
+    fig = sorted((Path(j["resultado"]["pasta"]) / "figuras").glob("*.png"))[0].name
+    assert cli.get(f"/api/exportacao/figuras/{fig}").status_code == 200  # o HTML usa este caminho relativo
+    # nada fora da pasta de exportacao
+    for ruim in ("../parametros.json", "..%2Fparametros.json", "%2e%2e/correcoes.json", "nao_existe.pdf"):
+        assert cli.get(f"/api/exportacao/{ruim}").status_code == 404, ruim

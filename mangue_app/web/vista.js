@@ -2,7 +2,7 @@
 import * as THREE from "./vendor/three.module.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 
-const MODOS = { altura: 0, arvore: 1, classe: 2, fixa: 3 };
+const MODOS = { altura: 0, altura_norm: 0, arvore: 1, classe: 2, fixa: 3 };  // altura_norm usa a mesma rampa de cor (o servidor entrega o valor)
 
 const VERT = `
 attribute float valor;
@@ -272,7 +272,7 @@ export function criaVista(container, opc = {}) {
   // ---------------------------------------------------------------- carga da nuvem
   let amostraCab = null;
   let sinalAmostra = null, sinalRegiao = null, temporizador = null;
-  const modosServidor = ["altura", "arvore", "classe"];
+  const modosServidor = ["altura", "altura_norm", "arvore", "classe"];
 
   cena.carregaAmostra = async function (n = 3000000, reenquadra = true) {
     if (sinalAmostra) sinalAmostra.abort();
@@ -303,6 +303,7 @@ export function criaVista(container, opc = {}) {
       aplicaUniformes();
       throw e;
     }
+    if (cena.aoModo) cena.aoModo(modo);
   };
 
   // Regioes: se a amostra nao tem todos os pontos e a camera esta perto, busca os pontos do retangulo visivel.

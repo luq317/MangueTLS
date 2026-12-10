@@ -27,6 +27,7 @@ export function avisa(msg, tipo = "info") {
 
 // ---------------------------------------------------------------- estado e vista
 const estado = { projeto: null, recorte: null, arvores: [], solo: false, passo: null };
+let limpaPasso = null;   // função de limpeza que monta() do passo atual devolve (tira da cena o que o passo desenhou)
 let cena = null;
 
 try {
@@ -42,6 +43,10 @@ function ctx(painel) {
 async function vaiPara(id) {
   const passo = PASSOS.find((p) => p.id === id);
   if (!passo) return;
+  if (typeof limpaPasso === "function") {
+    try { limpaPasso(); } catch (e) { console.error(e); }
+  }
+  limpaPasso = null;
   estado.passo = id;
   document.querySelectorAll("#passos button").forEach((b) => b.classList.toggle("ativo", b.dataset.id === id));
   el("ajuda").innerHTML = passo.ajuda;
@@ -49,7 +54,9 @@ async function vaiPara(id) {
   painel.innerHTML = "";
   try {
     const mod = await import(`./passos/${id}.js`);
-    await mod.monta(ctx(painel));
+    const limpa = await mod.monta(ctx(painel));
+    if (estado.passo === id && typeof limpa === "function") limpaPasso = limpa;
+    else if (typeof limpa === "function") limpa();   // o usuário já trocou de passo enquanto este montava
   } catch (e) {
     console.error(e);
     avisa(`Não foi possível montar o passo "${passo.nome}": ${e.message}`, "erro");
@@ -80,6 +87,7 @@ function montaControlesVista() {
       try {
         await cena.trocaModo(modo);
         document.querySelectorAll("#g-cor button").forEach((x) => x.classList.toggle("ativo", x === b));
+        if (modo === "altura_norm" && !estado.solo) avisa("Calcule o solo (passo 3) para colorir pela altura acima do chão.", "aviso");
         if (modo === "classe") avisa("A separação em classes ainda não foi feita (passo 4); os pontos aparecem sem classe.", "aviso");
         if (modo === "arvore" && !estado.arvores.length) avisa("Nenhuma árvore detectada ainda (passo 5).", "aviso");
       } catch (e) { avisa(e.message, "erro"); }
@@ -98,6 +106,7 @@ function montaControlesVista() {
   mn.addEventListener("input", atualiza);
   mx.addEventListener("input", atualiza);
   el("clip-reset").addEventListener("click", () => { mn.value = mn.min; mx.value = mx.max; atualiza(); });
+  cena.aoModo = (modo) => document.querySelectorAll("#g-cor button").forEach((x) => x.classList.toggle("ativo", x.dataset.modo === modo));   // também quando um passo troca o modo
   el("tam").addEventListener("input", (e) => cena.setTamanho(parseFloat(e.target.value)));
   el("v-cima").addEventListener("click", () => cena.olhaDeCima());
   el("v-enq").addEventListener("click", () => cena.enquadra());

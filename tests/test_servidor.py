@@ -241,9 +241,9 @@ def test_erros_em_portugues(nuvem, tmp_path):
     # valor invalido
     r = cli.get("/api/nuvem/amostra", params=dict(n="abc"))
     assert r.status_code == 422 and "erro" in r.json()
-    # exportar: ainda nao implementado, mensagem clara
+    # exportar sem arvores detectadas: mensagem clara (a exportacao em si esta em test_exportar.py)
     r = cli.post("/api/exportar", json={})
-    assert r.status_code == 501 and "erro" in r.json()
+    assert r.status_code == 409 and "erro" in r.json()
     # nada de stack trace
     for r in [cli.get("/api/tarefa/inexistente")]:
         assert r.status_code == 404 and "Traceback" not in r.text

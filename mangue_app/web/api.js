@@ -42,6 +42,9 @@ export const api = {
   arvores: () => pede("GET", "/api/arvores"),
   resumo: () => pede("GET", "/api/resumo"),
   desfazer: () => pede("POST", "/api/desfazer", {}),
+  arquivos: (pasta) => pede("GET", "/api/arquivos" + (pasta ? `?pasta=${encodeURIComponent(pasta)}` : "")),
+  projetos: () => pede("GET", "/api/projetos"),
+  exportar: (corpo) => pede("POST", "/api/exportar", corpo || {}),
 
   // Espera uma tarefa em segundo plano; chama onProgresso({progresso, mensagem}) e devolve o resultado.
   async tarefa(tid, onProgresso) {

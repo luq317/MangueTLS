@@ -21,7 +21,7 @@ from typing import List, Literal, Optional
 import numpy as np
 from fastapi import Body, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -536,6 +536,18 @@ def criar_app(projetos=None, nuvem_inicial=None):
             return True
         except ValueError:
             return False
+
+    @app.get("/api/exportacao/{caminho:path}")
+    def exportacao_arquivo(caminho: str):
+        """Serve um arquivo da pasta de exportacao do projeto aberto (PDF e HTML abrem no navegador; os demais baixam)."""
+        p = estado.exige_projeto()
+        base = (p.pasta / "exportacao").resolve()
+        alvo = (base / caminho).resolve()
+        if not dentro(base, alvo) or not alvo.is_file():
+            raise ErroApi(404, "Arquivo de exportacao nao encontrado. Gere o relatorio de novo no passo 6.")
+        if alvo.suffix.lower() in (".pdf", ".html", ".png"):
+            return FileResponse(str(alvo))
+        return FileResponse(str(alvo), filename=alvo.name)
 
     @app.get("/api/arquivos")
     def arquivos(pasta: Optional[str] = None):

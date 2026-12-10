@@ -1,0 +1,90 @@
+"""Regressao do FLUXO DO APP (API/TestClient, sem interface) com nuvens reais. Ignorado sem MANGUE_BANCADA
+(pasta da bancada, p.ex. ~/MangueTLS_bancada). Nenhum dado entra no repositorio.
+
+Fluxo: abrir (voxel 0,02) -> recorte pelo poligono de referencia (UTM) -> solo -> detectar -> exportar, sem correcoes
+manuais, com o padrao do app (ground_regional_tol = 0,6). Avaliacao: avalia_unico.py da Etapa 2 (pareamento 0,4 m).
+Numeros congelados em 10/12/2026 (macOS, Python 3.11); espelham Bancada/etapa3/baseline_app.md.
+Portao agregado (mantido): recall >= 0,815 e RMSE de DAP <= 4,4 cm. Em 10/12/2026 o agregado do app deu recall 0,810
+(149/184) e RMSE 3,59 cm: o portao de recall NAO passa e este teste falha de proposito ate o Lucas decidir.
+"""
+import os
+import sys
+import time
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+BANCADA = os.environ.get("MANGUE_BANCADA")
+pytestmark = [pytest.mark.dados_reais,
+              pytest.mark.skipif(not BANCADA, reason="defina MANGUE_BANCADA (ex.: ~/MangueTLS_bancada)")]
+
+# (recall das vivas, RMSE do DAP em cm, vivas, pareadas, n do DAP, FP)
+APP = {
+    "F2_2023": (0.91892, 5.27076, 37, 34, 26, 44),
+    "F2_2024": (0.78000, 2.81323, 50, 39, 21, 6),
+    "H2": (0.76923, 1.42292, 26, 20, 19, 6),
+    "I2": (0.52000, 4.65170, 25, 13, 12, 5),
+    "F3": (0.93478, 2.95359, 46, 43, 43, 27),
+}
+PORTAO_RECALL, PORTAO_RMSE = 0.815, 4.4
+
+
+def _espera(cli, r):
+    assert r.status_code == 202, r.text
+    tid = r.json()["tarefa"]
+    while True:
+        j = cli.get(f"/api/tarefa/{tid}").json()
+        if j["estado"] in ("concluida", "erro"):
+            assert j["estado"] == "concluida", j
+            return j
+        time.sleep(0.1)
+
+
+def _fluxo_app(parcela, tmp_path):
+    b = Path(BANCADA).expanduser()
+    sys.path.insert(0, str(b / "scripts" / "etapa2"))
+    try:
+        import avalia_unico
+        from referencias import carrega_referencia
+        from fastapi.testclient import TestClient
+        from mangue_app.servidor import criar_app
+        cli = TestClient(criar_app(projetos=str(tmp_path / "proj")))
+        _espera(cli, cli.post("/api/projeto/abrir", json=dict(nuvem=str(b / "dados" / parcela / f"{parcela}.e57"),
+                                                              pasta=str(tmp_path / "proj" / parcela), voxel=0.02)))
+        pts = pd.read_csv(b / "referencias" / parcela / "poligono.csv")[["x", "y"]].values.tolist()
+        r = cli.post("/api/recorte", json=dict(poligono=pts, coordenadas="utm"))
+        assert r.status_code == 200, r.text
+        _espera(cli, cli.post("/api/solo", json={}))
+        _espera(cli, cli.post("/api/detectar", json={}))
+        _espera(cli, cli.post("/api/exportar", json={}))
+        s = pd.read_csv(tmp_path / "proj" / parcela / "exportacao" / "arvores_corrigidas.csv")
+        res = avalia_unico.avalia(s[["x_utm", "y_utm", "dbh_cm", "height_m"]], carrega_referencia(b / "referencias" / parcela))
+        cli.app.state.estado.fechar()
+        return res
+    finally:
+        sys.path.remove(str(b / "scripts" / "etapa2"))
+
+
+@pytest.fixture(scope="module")
+def app_res(tmp_path_factory):
+    return {p: _fluxo_app(p, tmp_path_factory.mktemp(p)) for p in APP}
+
+
+@pytest.mark.parametrize("parcela", list(APP))
+def test_app_por_parcela(parcela, app_res):
+    recall, rmse, vivas, pareadas, n, fp = APP[parcela]
+    res = app_res[parcela]
+    assert res["n_anot_vivas_poligono"] == vivas and res["n_vivas_pareadas"] == pareadas
+    assert res["dap"]["n"] == n and res["fp"] == fp
+    assert res["recall_vivas"] == pytest.approx(recall, abs=1e-3)
+    assert res["dap"]["rmse"] == pytest.approx(rmse, abs=1e-3)
+
+
+def test_app_portao_agregado(app_res):
+    vivas = sum(r["n_anot_vivas_poligono"] for r in app_res.values())
+    par = sum(r["n_vivas_pareadas"] for r in app_res.values())
+    n = sum(r["dap"]["n"] for r in app_res.values())
+    rmse = (sum(r["dap"]["rmse"] ** 2 * r["dap"]["n"] for r in app_res.values()) / n) ** 0.5
+    assert par / vivas >= PORTAO_RECALL, f"recall agregado {par / vivas:.4f} < {PORTAO_RECALL}"
+    assert rmse <= PORTAO_RMSE

@@ -63,10 +63,26 @@ def _json_padrao(o):
 def _grava_json(caminho, dados):
     """Gravacao atomica: escreve num arquivo vizinho e troca, entao um corte no meio nao corrompe o JSON."""
     caminho = Path(caminho)
-    tmp = caminho.with_name(caminho.name + f".{os.getpid()}.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(dados, f, indent=2, ensure_ascii=False, default=_json_padrao)
-    os.replace(tmp, caminho)
+    tmp = caminho.with_name(caminho.name + f".{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")  # unico por escrita (varios fios, varias abas)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dados, f, indent=2, ensure_ascii=False, default=_json_padrao)
+            f.flush()
+            os.fsync(f.fileno())
+        for tentativa in range(8):
+            try:
+                os.replace(tmp, caminho)
+                break
+            except PermissionError:  # Windows: alguem esta lendo o arquivo neste instante
+                if tentativa == 7:
+                    raise
+                time.sleep(0.05)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def id_do_projeto(pasta):

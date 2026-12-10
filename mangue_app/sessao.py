@@ -15,6 +15,8 @@ from tls_mangue.stems import detect_stems, _stem_height
 
 SPECIES = ["?", "Rh", "Av", "Lg"]
 CONDS = ["?", "v", "m"]  # ? = nao classificado, v = viva, m = morta
+MSG_ZERO_FUSTES = ("Nenhum fuste foi encontrado no recorte. Confira se o recorte está sobre a parcela, se o solo está certo "
+                   "(passo 3) e se a nuvem tem troncos visíveis acima do chão.")
 LIMITE_LACUNA_SOLO = 0.30  # acima dessa fracao de celulas do MDT sem ponto do chao, o solo da aviso
 
 
@@ -100,6 +102,22 @@ def _lista(v):
     return v.tolist() if isinstance(v, np.ndarray) else v
 
 
+class _Historico(list):
+    """Lista de correcoes: cada registro novo leva a data (ISO) e o usuario (nome livre, opcional) da sessao."""
+    def __init__(self, sessao, itens=()):
+        super().__init__(itens)
+        self._sessao = sessao
+
+    def append(self, reg):
+        reg = dict(reg)
+        reg.setdefault("data", time.strftime("%Y-%m-%dT%H:%M:%S"))
+        reg.setdefault("usuario", getattr(self._sessao, "usuario", "") or "")
+        super().append(reg)
+
+
+ORDENAVEIS = ("stem_id", "sp", "cond", "dbh_cm", "height_m", "quality", "arc_deg", "circle_rmse_cm", "raiz")
+
+
 class Sessao:
     def __init__(self):
         # padroes de teste em manguezal: nuvem a 2 cm, cadeia minima de 5 fatias, arco minimo 90 graus (mesmos dos testes em F2, H2, I2 e F3)
@@ -114,7 +132,10 @@ class Sessao:
         self.dtm = None
         self.report = {}
         self.stems = []          # lista de dicts
-        self.log = []            # correcoes do usuario
+        self.usuario = ""        # nome livre de quem corrige (opcional); vai em cada registro de correcao
+        self.rev = 0             # contador de revisao das arvores: a segunda aba com lista velha e recusada
+        self.arvores_desatualizadas = False  # o recorte mudou depois da deteccao
+        self.log = _Historico(self)  # correcoes do usuario
         self._desfazer = []      # pilha de estados anteriores (arvores e recorte)
         self.estacoes = None     # (k,2) posicoes das estacoes no sistema local (so E57 com pose); None = sem informacao
         self.lacuna_solo = None  # fracao das celulas do MDT, dentro do recorte, sem ponto do chao
@@ -369,7 +390,12 @@ class Sessao:
         (progress or (lambda f, msg="": None))(0.1, "Detectando fustes e medindo o DAP")
         self._empilhar()
         m = self.mask(self.xyz_n, margin=0.5)
-        stems, rep = detect_stems(self.xyz_n[m], self.p)
+        try:
+            stems, rep = detect_stems(self.xyz_n[m], self.p)
+        except (RuntimeError, ValueError):
+            self._desfazer.pop()  # nada mudou
+            raise ErroSessao(MSG_ZERO_FUSTES, 422)
+        self.arvores_desatualizadas = False
         keep = []
         for s in stems:
             inside = self.mask(np.array([[s["x"], s["y"], 0.0]]))[0]
@@ -439,6 +465,20 @@ class Sessao:
                 self.log.append(dict(t=time.strftime("%H:%M:%S"), acao=k, id=sid, de=s.get(k), para=v))
                 s[k] = v
 
+    def set_attr_lote(self, ids, **kw):
+        """Mesma correcao em varias arvores (selecao com o laco): um unico passo de desfazer."""
+        mudam = [i for i in ids if any(self.stems[i - 1].get(k) != v for k, v in kw.items())]
+        if not mudam:
+            return 0
+        self._empilhar()
+        for sid in mudam:
+            s = self.stems[sid - 1]
+            for k, v in kw.items():
+                if s.get(k) != v:
+                    self.log.append(dict(acao=k, id=sid, de=s.get(k), para=v, lote=len(mudam)))
+                    s[k] = v
+        return len(mudam)
+
     def proximo(self, x, y, tol=0.5):
         best, bd = None, tol
         for s in self.stems:
@@ -450,20 +490,23 @@ class Sessao:
     # ---------- desfazer, recorte e estado do projeto (novos) ----------
     def _empilhar(self):
         """Guarda o estado atual (arvores e recorte) antes de uma correcao (desfazer ilimitado na sessao)."""
-        self._desfazer.append((copy.deepcopy(self.stems), len(self.log), copy.deepcopy(self.crop)))
+        self._desfazer.append((copy.deepcopy(self.stems), len(self.log), copy.deepcopy(self.crop), self.arvores_desatualizadas))
+        self.rev += 1
 
     def desfazer(self):
         """Volta um passo (correcao de arvore ou mudanca de recorte). Retorna a acao desfeita (dict do historico) ou None."""
         if not self._desfazer:
             return None
-        self.stems, n_log, crop = self._desfazer.pop()
+        self.stems, n_log, crop, self.arvores_desatualizadas = self._desfazer.pop()
+        self.rev += 1
         desfeitas = self.log[n_log:]
         del self.log[n_log:]
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="desfazer", desfeitas=len(desfeitas)))
         if crop != self.crop:
             self.crop = crop
             self._invalida_solo()
-        return desfeitas[-1] if desfeitas else dict(acao="?")
+        reais = [d for d in desfeitas if d.get("acao") != "desfazer"]  # os registros "desfazer" de passos anteriores nao contam
+        return reais[-1] if reais else dict(acao="?")
 
     def _invalida_solo(self):
         """O solo calculado era de outro recorte: descarta e marca para refazer sob demanda."""
@@ -500,6 +543,8 @@ class Sessao:
             return self.crop
         self._empilhar()
         self.crop = novo
+        if self.stems:
+            self.arvores_desatualizadas = True  # as arvores foram detectadas no recorte anterior
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="recorte", area_m2=round(self.area(), 2), poligono=bool(novo.get("poligono"))))
         if self.xyz_n is not None:
             self._invalida_solo()
@@ -508,7 +553,15 @@ class Sessao:
     def estado(self):
         """Estado que vai para o projeto (correcoes.json): recorte, arvores e historico. Tudo em tipos do JSON."""
         stems = [{k: _lista(v) for k, v in s.items()} for s in self.stems]
-        return dict(versao=1, recorte=self.crop, arvores=stems, correcoes=self.log)
+        return dict(versao=1, recorte=self.crop, arvores=stems, correcoes=list(self.log), arvores_desatualizadas=self.arvores_desatualizadas)
+
+    def aviso_arvores(self):
+        """Texto de aviso (portugues) se o recorte mudou depois da deteccao; senao None."""
+        if not self.arvores_desatualizadas:
+            return None
+        return (f"O recorte mudou depois da detecção: as {len(self.stems)} árvores listadas foram detectadas no recorte anterior e podem estar desatualizadas. "
+                "Reprocesse (solo e detecção) para detectar de novo no recorte atual; as correções feitas à mão nessas árvores serão substituídas, "
+                "mas você pode desfazer.")
 
     def restaurar(self, d):
         self.crop = dict(d["recorte"])  # com ou sem "poligono" (projetos antigos so tem o retangulo)
@@ -519,7 +572,8 @@ class Sessao:
                 if k in s:
                     s[k] = np.asarray(s[k], float)
             self.stems.append(s)
-        self.log = list(d.get("correcoes", []))
+        self.log = _Historico(self, d.get("correcoes", []))
+        self.arvores_desatualizadas = bool(d.get("arvores_desatualizadas", False))
         self._desfazer = []
         self.xyz_n = self.xyz_ground = self.dtm = None
         self.solo_pendente = bool(self.stems)
@@ -530,6 +584,25 @@ class Sessao:
         df = pd.DataFrame([{k: s.get(k) for k in cols} for s in self.stems], columns=cols)
         if len(df):
             df["x_utm"] = df.x + self.origin[0]; df["y_utm"] = df.y + self.origin[1]
+        return df
+
+    def tabela_revisao(self, ordenar=None, ordem="asc"):
+        """Tabela para a tela de revisao: tabela() mais o sinalizador de raiz (DAP medido acima da zona de raiz, ROOT_ADJUSTED).
+        Indicadores de qualidade por arvore: arc_deg (arco coberto), circle_rmse_cm (erro do circulo) e raiz. Pode ser ordenada.
+        Arvore sem medida (NaN) vai sempre para o fim."""
+        df = self.tabela()
+        df["raiz"] = [("ROOT_ADJUSTED" in str(f).split(";")) for f in df["flags"]] if len(df) else pd.Series(dtype=bool)
+        if len(df):  # cota do chao sob cada arvore (para desenhar o fuste na vista); NaN se o solo ainda nao foi refeito (projeto reaberto)
+            try:
+                df["z_chao"] = np.asarray(self.dtm(df["x"].to_numpy(float), df["y"].to_numpy(float)), float) if self.dtm is not None else np.nan
+            except Exception:
+                df["z_chao"] = np.nan
+        else:
+            df["z_chao"] = pd.Series(dtype=float)
+        if ordenar:
+            if ordenar not in ORDENAVEIS:
+                raise ErroSessao("Nao da para ordenar por \"%s\". Use: %s." % (ordenar, ", ".join(ORDENAVEIS)), 422)
+            df = df.sort_values(ordenar, ascending=(ordem != "desc"), na_position="last", kind="stable")
         return df
 
     def resumo(self):

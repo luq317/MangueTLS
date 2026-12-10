@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Literal, Optional
+from urllib.parse import unquote
 
 import numpy as np
 from fastapi import Body, FastAPI, Request
@@ -28,7 +29,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .exportar import MSG_SEM_ARVORES, arvores_ativas, exportar as exporta_parcela, nome_seguro
 from .projeto import Projeto, id_do_projeto
-from .sessao import ErroSessao, SPECIES, CONDS
+from .sessao import ErroSessao, SPECIES, CONDS, MSG_ZERO_FUSTES
 
 log = logging.getLogger("mangue_app")
 
@@ -175,6 +176,13 @@ class ArvoreIn(BaseModel):
     deleted: Optional[bool] = None
 
 
+class LoteIn(BaseModel):
+    ids: List[int]
+    sp: Optional[Literal[tuple(SPECIES)]] = None
+    cond: Optional[Literal[tuple(CONDS)]] = None
+    deleted: Optional[bool] = None
+
+
 class NovaArvoreIn(BaseModel):
     x: float
     y: float
@@ -286,13 +294,36 @@ def criar_app(projetos=None, nuvem_inicial=None):
         return s.stems[sid - 1]
 
     def linha(s, sid):
-        t = s.tabela()
+        t = s.tabela_revisao()
         return limpa(t[t.stem_id == sid].iloc[0].to_dict())
+
+    def prepara(request, s):
+        """Cabecalhos das rotas que corrigem: X-Usuario (nome livre, opcional, em %-codificacao) vai em cada registro; X-Revisao (a
+        revisao da lista que a aba tem) recusa a escrita de uma aba com lista velha (outra aba corrigiu no meio). Chamar com a trava."""
+        rev = request.headers.get("x-revisao")
+        if rev is not None:
+            try:
+                velha = int(rev) != s.rev
+            except ValueError:
+                velha = False
+            if velha:
+                raise ErroApi(409, "As árvores foram alteradas em outra aba (ou outra janela) desde que esta lista foi carregada. "
+                                   "Nada foi gravado. A lista foi recarregada: confira e repita a correção.")
+        s.usuario = unquote(request.headers.get("x-usuario", "")).strip()[:80]
 
     def descreve_recorte(s):
         c = s.corners()
         dentro = int(s.mask(s.raw).sum()) if s.raw is not None else 0
-        return limpa(dict(s.crop, poligono=s.crop.get("poligono"), area_m2=s.area(), cantos=c.tolist(), pontos_dentro=dentro))
+        return limpa(dict(s.crop, poligono=s.crop.get("poligono"), area_m2=s.area(), cantos=c.tolist(), pontos_dentro=dentro,
+                          arvores_desatualizadas=s.arvores_desatualizadas, aviso_arvores=s.aviso_arvores()))
+
+    @app.middleware("http")
+    async def _revisao(request, call_next):
+        resp = await call_next(request)
+        p = estado.projeto
+        if p is not None and request.url.path.startswith("/api/"):
+            resp.headers["X-Revisao"] = str(p.sessao.rev)
+        return resp
 
     # ---- projeto
     @app.get("/api/inicio")
@@ -371,11 +402,12 @@ def criar_app(projetos=None, nuvem_inicial=None):
 
     # ---- recorte
     @app.post("/api/recorte")
-    def recorte(d: RecorteIn):
+    def recorte(d: RecorteIn, request: Request):
         estado.exige_livre()
         p = estado.exige_projeto()
         s = p.sessao
         with estado.trava:
+            prepara(request, s)
             if d.cantos is not None or d.poligono is not None:
                 pts = d.cantos if d.cantos is not None else d.poligono
                 if d.cantos is not None and len(pts) != 4:
@@ -435,7 +467,7 @@ def criar_app(projetos=None, nuvem_inicial=None):
             p.salvar()
             p.registrar("detectar", n=n)
             if n == 0:
-                raise ErroSessao("Nenhum fuste foi encontrado no recorte. Confira se o recorte esta sobre a parcela e se o solo esta certo.", 422)
+                raise ErroSessao(MSG_ZERO_FUSTES, 422)
             return dict(n_arvores=n, relatorio=rep)
 
         return dict(tarefa=estado.lancar("Deteccao de fustes e DAP", trabalho))
@@ -449,14 +481,19 @@ def criar_app(projetos=None, nuvem_inicial=None):
 
     # ---- arvores
     @app.get("/api/arvores")
-    def arvores():
+    def arvores(ordenar: Optional[str] = None, ordem: Literal["asc", "desc"] = "asc"):
+        """Tabela de revisao. Cada arvore traz os indicadores de qualidade: arc_deg (arco coberto), circle_rmse_cm (erro do circulo)
+        e raiz (DAP medido acima da zona de raiz); `ordenar` aceita qualquer um deles e as demais colunas da lista."""
         s = sessao()
-        t = s.tabela()
+        try:
+            t = s.tabela_revisao(ordenar, ordem)
+        except ErroSessao as e:
+            raise ErroApi(422, "Parametro ordenar invalido. " + str(e))
         reg = limpa(t.to_dict(orient="records"))
-        return dict(n=len(reg), arvores=reg)
+        return dict(n=len(reg), rev=s.rev, desatualizadas=s.arvores_desatualizadas, aviso=s.aviso_arvores(), arvores=reg)
 
     @app.patch("/api/arvores/{sid}")
-    def arvore_editar(sid: int, d: ArvoreIn):
+    def arvore_editar(sid: int, d: ArvoreIn, request: Request):
         estado.exige_livre()
         s = sessao()
         arvore_ou_404(s, sid)
@@ -464,16 +501,36 @@ def criar_app(projetos=None, nuvem_inicial=None):
         if not mudancas:
             raise ErroApi(422, "Informe a especie (sp), a condicao (cond) ou a remocao (deleted).")
         with estado.trava:
+            prepara(request, s)
             s.set_attr(sid, **mudancas)
             estado.salva()
         return linha(s, sid)
 
+    @app.patch("/api/arvores")
+    def arvore_editar_lote(d: LoteIn, request: Request):
+        """Mesma correcao para varias arvores (selecao com o laco), em um passo de desfazer."""
+        estado.exige_livre()
+        s = sessao()
+        if not d.ids:
+            raise ErroApi(422, "Nenhuma arvore selecionada.")
+        for i in d.ids:
+            arvore_ou_404(s, i)
+        mudancas = {k: v for k, v in d.model_dump(exclude={"ids"}).items() if v is not None}
+        if not mudancas:
+            raise ErroApi(422, "Informe a especie (sp), a condicao (cond) ou a remocao (deleted).")
+        with estado.trava:
+            prepara(request, s)
+            n = s.set_attr_lote(sorted(set(d.ids)), **mudancas)
+            estado.salva()
+        return dict(n=n, selecionadas=len(set(d.ids)))
+
     @app.post("/api/arvores", status_code=201)
-    def arvore_adicionar(d: NovaArvoreIn):
+    def arvore_adicionar(d: NovaArvoreIn, request: Request):
         estado.exige_livre()
         s = sessao()
         exige_solo(s)
         with estado.trava:
+            prepara(request, s)
             novo = s.adicionar(d.x, d.y, d.h, d.dbh_manual)
             if novo is None:
                 raise ErroApi(422, "Nao foi possivel ajustar um tronco nesse ponto (poucos pontos ou arco menor que 90 graus). "
@@ -482,12 +539,13 @@ def criar_app(projetos=None, nuvem_inicial=None):
         return linha(s, novo["stem_id"])
 
     @app.post("/api/arvores/{sid}/remedir")
-    def arvore_remedir(sid: int, d: RemedirIn = RemedirIn()):
+    def arvore_remedir(sid: int, request: Request, d: RemedirIn = RemedirIn()):
         estado.exige_livre()
         s = sessao()
         exige_solo(s)
         arvore_ou_404(s, sid)
         with estado.trava:
+            prepara(request, s)
             r = s.remedir(sid, d.h)
             if r is None:
                 raise ErroApi(422, f"Nao foi possivel medir o DAP da arvore {sid} a {d.h:.2f} m (poucos pontos ou arco menor que 90 graus). Tente outra altura.")
@@ -495,10 +553,11 @@ def criar_app(projetos=None, nuvem_inicial=None):
         return dict(medida=limpa(r), arvore=linha(s, sid))
 
     @app.post("/api/desfazer")
-    def desfazer(_: Optional[dict] = Body(None)):
+    def desfazer(request: Request, _: Optional[dict] = Body(None)):
         estado.exige_livre()
         s = sessao()
         with estado.trava:
+            prepara(request, s)
             acao = s.desfazer()
             if acao is None:
                 raise ErroApi(409, "Nao ha nada para desfazer.")
@@ -526,7 +585,6 @@ def criar_app(projetos=None, nuvem_inicial=None):
 
         return dict(tarefa=estado.lancar("Relatorio e exportacao", trabalho))
 
-    # ---- seletor de arquivos e projetos recentes
     def raiz_arquivos():
         return Path(os.environ.get("MANGUE_RAIZ_ARQUIVOS") or Path.home()).resolve()
 
@@ -549,6 +607,7 @@ def criar_app(projetos=None, nuvem_inicial=None):
             return FileResponse(str(alvo))
         return FileResponse(str(alvo), filename=alvo.name)
 
+    # ---- seletor de arquivos e projetos recentes
     @app.get("/api/arquivos")
     def arquivos(pasta: Optional[str] = None):
         """Lista as subpastas e os arquivos de nuvem de uma pasta. So navega dentro da pasta do usuario: '..', caminhos absolutos de fora

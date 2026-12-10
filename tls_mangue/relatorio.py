@@ -390,7 +390,7 @@ def _tab(rows, widths, cell, cellb):
     return t
 
 
-def pdf(out, nome, stems, params=None, area=None, area_origem="", plot_summary=None, avaliacao=None, ref_texto=None, comando=None, versao=""):
+def pdf(out, nome, stems, params=None, area=None, area_origem="", plot_summary=None, avaliacao=None, ref_texto=None, comando=None, versao="", comparacao=None):
     """Monta o PDF a partir das figuras ja geradas em out/figuras."""
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import cm
@@ -475,6 +475,8 @@ def pdf(out, nome, stems, params=None, area=None, area_origem="", plot_summary=N
         S += [t(rr, [10, 7])]
         if ref_texto:
             S += [P(ref_texto, "cap")]
+    if comparacao:  # linhas [metrica, campo, app, diferenca] ja formatadas (comparacao parcela a parcela com a planilha de campo)
+        S += [P("Comparação com a planilha de campo (totais da parcela)", "h2"), t([["Métrica", "Campo", "App", "Diferença"]] + [list(r) for r in comparacao], [7.5, 3, 3, 3.5])]
     S += [P("Flags presentes", "h2")]
     fl = s["flags"].fillna("").str.split(";").explode()
     fl = fl[fl != ""].value_counts()
@@ -528,7 +530,7 @@ def pdf(out, nome, stems, params=None, area=None, area_origem="", plot_summary=N
     return dest
 
 
-def gerar(out, nome, stems, poly=None, params=None, area=None, area_origem="", versao="", comando=None, ref=None, avaliacao=None, ref_texto=None):
+def gerar(out, nome, stems, poly=None, params=None, area=None, area_origem="", versao="", comando=None, ref=None, avaliacao=None, ref_texto=None, comparacao=None):
     """Figuras + PDF. Retorna o caminho do PDF."""
     figuras(out, stems, poly=poly, nome=nome, ref=ref)
-    return pdf(out, nome, stems, params=params, area=area, area_origem=area_origem, avaliacao=avaliacao, ref_texto=ref_texto, comando=comando, versao=versao)
+    return pdf(out, nome, stems, params=params, area=area, area_origem=area_origem, avaliacao=avaliacao, ref_texto=ref_texto, comando=comando, versao=versao, comparacao=comparacao)

@@ -7,6 +7,7 @@ O formato das rotas binarias esta em FORMATO.md."""
 import json
 import logging
 import math
+import mimetypes
 import os
 import socket
 import threading
@@ -25,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .exportar import MSG_SEM_ARVORES, arvores_ativas, exportar as exporta_parcela, nome_seguro
 from .projeto import Projeto, id_do_projeto
 from .sessao import ErroSessao, SPECIES, CONDS
 
@@ -36,6 +38,15 @@ LIMITE_AMOSTRA = int(os.environ.get("MANGUE_AMOSTRA_MAX", 3_000_000))  # maximo 
 FORMATOS = (".las", ".laz", ".e57", ".xyz", ".pts", ".txt", ".csv")
 MODOS = ("altura", "altura_norm", "rgb", "intensidade", "arvore", "classe")
 WEB = Path(__file__).resolve().parent / "web"
+FORMATOS_SELETOR = (".e57", ".las", ".laz", ".xyz", ".pts", ".csv")
+LIMITE_LISTA = 3000  # maximo de itens devolvidos por pasta no seletor de arquivos
+
+
+def fixa_mimetypes():
+    """No Windows o tipo MIME vem do registro do sistema e pode sair text/plain para .js: o navegador bloquearia os modulos ES."""
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("text/javascript", ".mjs")
+    mimetypes.add_type("text/css", ".css")
 
 
 class ErroApi(Exception):
@@ -175,6 +186,11 @@ class RemedirIn(BaseModel):
     h: float = Field(1.3, gt=0.0, le=10.0)
 
 
+class ExportarIn(BaseModel):
+    planilha: Optional[str] = None  # planilha de campo (.xlsx ou .csv), opcional: traz a comparacao parcela a parcela no relatorio
+    aba: Optional[str] = None
+
+
 # ---------------------------------------------------------------- binario
 
 def _quantiza(v, lo, hi):
@@ -221,6 +237,7 @@ def _escolhe(n_total, n, semente=0):
 # ---------------------------------------------------------------- app
 
 def criar_app(projetos=None, nuvem_inicial=None):
+    fixa_mimetypes()
     estado = Estado(projetos, nuvem_inicial)
 
     @asynccontextmanager
@@ -493,10 +510,92 @@ def criar_app(projetos=None, nuvem_inicial=None):
         s = sessao()
         return limpa(dict(area_m2=s.area(), n_arvores=len(s.stems), **s.resumo()))
 
-    @app.post("/api/exportar")
-    def exportar(_: Optional[dict] = Body(None)):
-        sessao()
-        raise ErroApi(501, "A exportacao (relatorio, CSV e LAZ) ainda nao foi implementada nesta versao.")
+    @app.post("/api/exportar", status_code=202)
+    def exportar(d: ExportarIn = ExportarIn()):
+        estado.exige_livre()
+        p = estado.exige_projeto()
+        if not arvores_ativas(p.sessao):
+            raise ErroApi(409, MSG_SEM_ARVORES)
+        planilha = (d.planilha or "").strip().strip("\"'") or None
+        nome = nome_seguro(Path(p.nuvem).stem if p.nuvem else p.pasta.name)
+
+        def trabalho(progresso):
+            res = exporta_parcela(p.sessao, p.pasta / "exportacao", nome, planilha, d.aba, progresso)
+            p.registrar("exportar", n=res["n_arvores"], pasta=res["pasta"], planilha=bool(planilha))
+            return res
+
+        return dict(tarefa=estado.lancar("Relatorio e exportacao", trabalho))
+
+    # ---- seletor de arquivos e projetos recentes
+    def raiz_arquivos():
+        return Path(os.environ.get("MANGUE_RAIZ_ARQUIVOS") or Path.home()).resolve()
+
+    def dentro(raiz, p):
+        try:
+            p.relative_to(raiz)
+            return True
+        except ValueError:
+            return False
+
+    @app.get("/api/arquivos")
+    def arquivos(pasta: Optional[str] = None):
+        """Lista as subpastas e os arquivos de nuvem de uma pasta. So navega dentro da pasta do usuario: '..', caminhos absolutos de fora
+        e links simbolicos que saem dela sao recusados."""
+        raiz = raiz_arquivos()
+        if pasta and pasta.strip():
+            pedido = Path(pasta.strip()).expanduser()
+            alvo = (pedido if pedido.is_absolute() else raiz / pedido).resolve()
+        else:
+            alvo = raiz
+        if not dentro(raiz, alvo):
+            raise ErroApi(403, "So e possivel navegar dentro da pasta do usuario. Para usar um arquivo de outro lugar, copie-o para uma pasta do usuario.")
+        if not alvo.is_dir():
+            raise ErroApi(404, f"Pasta nao encontrada: {alvo}")
+        pastas, arqs = [], []
+        try:
+            itens = sorted(alvo.iterdir(), key=lambda q: q.name.lower())
+        except PermissionError:
+            raise ErroApi(403, f"Sem permissao para abrir a pasta {alvo}.")
+        for q in itens:
+            if q.name.startswith(".") or len(pastas) + len(arqs) >= LIMITE_LISTA:
+                continue
+            try:
+                r = q.resolve()
+                if not dentro(raiz, r):
+                    continue  # atalho que aponta para fora do diretorio do usuario
+                if q.is_dir():
+                    pastas.append(dict(nome=q.name, caminho=str(q)))
+                elif q.is_file() and q.suffix.lower() in FORMATOS_SELETOR:
+                    arqs.append(dict(nome=q.name, caminho=str(q), tamanho=q.stat().st_size))
+            except OSError:
+                continue
+        return dict(pasta=str(alvo), acima=str(alvo.parent) if alvo != raiz else None, raiz=str(raiz), pastas=pastas, arquivos=arqs,
+                    formatos=[f[1:] for f in FORMATOS_SELETOR])
+
+    @app.get("/api/projetos")
+    def projetos():
+        """Projetos da pasta de projetos (cada subpasta com parametros.json), do mais recente para o mais antigo."""
+        base = estado.projetos
+        lista = []
+        if base.is_dir():
+            for q in base.iterdir():
+                try:
+                    par = Projeto.le_parametros(q) if q.is_dir() else None
+                    if not par:
+                        continue
+                    n = 0
+                    cor = q / "correcoes.json"
+                    if cor.exists():
+                        n = sum(1 for a in json.loads(cor.read_text(encoding="utf-8")).get("arvores", []) if not a.get("deleted"))
+                    t = max((x.stat().st_mtime for x in (q / "parametros.json", cor) if x.exists()), default=0)
+                    lista.append(dict(nome=q.name, pasta=str(q), nuvem=par.get("nuvem"), voxel=par.get("voxel"), n_arvores=n, id=id_do_projeto(q),
+                                      modificado=time.strftime("%Y-%m-%d %H:%M", time.localtime(t)), _t=t))
+                except (OSError, ValueError, ErroSessao):
+                    continue
+        lista.sort(key=lambda d: d["_t"], reverse=True)
+        for d in lista:
+            d.pop("_t")
+        return dict(pasta=str(base), projetos=lista)
 
     if WEB.exists():
         app.mount("/", StaticFiles(directory=str(WEB), html=True), name="web")

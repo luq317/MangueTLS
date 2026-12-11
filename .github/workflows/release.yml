@@ -1,0 +1,70 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt reportlab Pillow openpyxl pyinstaller
+      - name: Testes (sem dados reais)
+        run: python -m pytest -q -x
+      - name: Empacotar
+        run: >
+          pyinstaller packaging/launcher.py --name MangueTLS --noconfirm --onedir
+          --paths . --add-data "mangue_app/web${{ runner.os == 'Windows' && ';' || ':' }}mangue_app/web"
+          --collect-all laspy --collect-all lazrs --collect-all e57
+          --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto
+          --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.lifespan.on
+          --hidden-import reportlab --hidden-import openpyxl --hidden-import PIL
+      - name: Teste do executavel
+        shell: bash
+        run: |
+          mkdir -p smoke
+          if [ "$RUNNER_OS" = "Windows" ]; then EXE=dist/MangueTLS/MangueTLS.exe; else EXE=dist/MangueTLS/MangueTLS; fi
+          "$EXE" --sem-navegador --porta 8799 --projetos smoke &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8799/ >/dev/null && ok=1 && break; sleep 1; done
+          [ "$ok" = "1" ] || { echo "executavel nao subiu"; exit 1; }
+          curl -sf http://127.0.0.1:8799/ | grep -qi "<html" && echo OK
+      - name: Instalador Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:APP_VERSION = "${{ github.ref_name }}".TrimStart("v")
+          if (-not $env:APP_VERSION -or $env:APP_VERSION -eq "main") { $env:APP_VERSION = "0.0.0" }
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\instalador.iss
+      - name: Instalador macOS (dmg)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist_final stage
+          cp -R dist/MangueTLS stage/MangueTLS
+          cat > stage/Abrir_MangueTLS.command <<'EOS'
+          #!/bin/bash
+          cd "$(dirname "$0")/MangueTLS" && xattr -dr com.apple.quarantine . 2>/dev/null; exec ./MangueTLS
+          EOS
+          chmod +x stage/Abrir_MangueTLS.command
+          hdiutil create -volname MangueTLS -srcfolder stage -ov -format UDZO dist_final/MangueTLS-macOS-AppleSilicon.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-${{ runner.os }}
+          path: dist_final/*
+      - name: Anexar a release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist_final/*
+          prerelease: true

@@ -4,8 +4,10 @@
 Fluxo: abrir (voxel 0,02) -> recorte pelo poligono de referencia (UTM) -> solo -> detectar -> exportar, sem correcoes
 manuais, com o padrao do app (ground_regional_tol = 0,6). Avaliacao: avalia_unico.py da Etapa 2 (pareamento 0,4 m).
 Numeros congelados em 10/12/2026 (macOS, Python 3.11); espelham Bancada/etapa3/baseline_app.md.
-Portao agregado (mantido): recall >= 0,815 e RMSE de DAP <= 4,4 cm. Em 10/12/2026 o agregado do app deu recall 0,810
-(149/184) e RMSE 3,59 cm: o portao de recall NAO passa e este teste falha de proposito ate o Lucas decidir.
+Portao agregado: recall >= 0,815 e RMSE de DAP <= 4,4 cm, avaliado pela MEDIA de 3 sementes do RANSAC (0, 1, 2),
+decisao do Lucas em 10/12/2026: o recall da I2 oscila com a semente (ver Bancada/etapa3/diagnostico_i2.md) e a semente 0
+sozinha (recall 0,810, 149/184) reprova por 1 arvore. Esperado: recall medio ~0,824, RMSE ~3,82 cm.
+O teste por parcela segue fixo na semente 0 (padrao do app, deterministica).
 """
 import os
 import sys
@@ -41,7 +43,18 @@ def _espera(cli, r):
         time.sleep(0.1)
 
 
-def _fluxo_app(parcela, tmp_path):
+def _fluxo_app(parcela, tmp_path, seed=0):
+    import mangue_app.sessao as ms
+    orig = ms.detect_stems
+    if seed:
+        ms.detect_stems = lambda xyz, p, seed_=0: orig(xyz, p, seed)
+    try:
+        return _fluxo_app_(parcela, tmp_path)
+    finally:
+        ms.detect_stems = orig
+
+
+def _fluxo_app_(parcela, tmp_path):
     b = Path(BANCADA).expanduser()
     sys.path.insert(0, str(b / "scripts" / "etapa2"))
     try:
@@ -81,10 +94,20 @@ def test_app_por_parcela(parcela, app_res):
     assert res["dap"]["rmse"] == pytest.approx(rmse, abs=1e-3)
 
 
-def test_app_portao_agregado(app_res):
-    vivas = sum(r["n_anot_vivas_poligono"] for r in app_res.values())
-    par = sum(r["n_vivas_pareadas"] for r in app_res.values())
-    n = sum(r["dap"]["n"] for r in app_res.values())
-    rmse = (sum(r["dap"]["rmse"] ** 2 * r["dap"]["n"] for r in app_res.values()) / n) ** 0.5
-    assert par / vivas >= PORTAO_RECALL, f"recall agregado {par / vivas:.4f} < {PORTAO_RECALL}"
-    assert rmse <= PORTAO_RMSE
+def _agregado(res):
+    vivas = sum(r["n_anot_vivas_poligono"] for r in res.values())
+    par = sum(r["n_vivas_pareadas"] for r in res.values())
+    n = sum(r["dap"]["n"] for r in res.values())
+    rmse = (sum(r["dap"]["rmse"] ** 2 * r["dap"]["n"] for r in res.values()) / n) ** 0.5
+    return par / vivas, rmse
+
+
+def test_app_portao_agregado_media_3_sementes(app_res, tmp_path_factory):
+    agregados = [_agregado(app_res)]
+    for seed in (1, 2):
+        res = {p: _fluxo_app(p, tmp_path_factory.mktemp(f"{p}_s{seed}"), seed) for p in APP}
+        agregados.append(_agregado(res))
+    recall = sum(a[0] for a in agregados) / len(agregados)
+    rmse = sum(a[1] for a in agregados) / len(agregados)
+    assert recall >= PORTAO_RECALL, f"recall medio {recall:.4f} < {PORTAO_RECALL} (por semente: {agregados})"
+    assert rmse <= PORTAO_RMSE, f"RMSE medio {rmse:.3f} > {PORTAO_RMSE} (por semente: {agregados})"

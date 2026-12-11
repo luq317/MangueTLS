@@ -1,6 +1,7 @@
 // Casca do MangueTLS: barra de passos, painel lateral, avisos e vista 3D. Cada passo e um modulo em passos/<id>.js.
 import { api } from "./api.js";
 import { criaVista } from "./vista.js";
+const fmt = (v, d) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 const PASSOS = [
   { id: "abrir", nome: "Abrir", ajuda: "<b>Passo 1.</b> Escolha o arquivo da nuvem (E57, LAS ou LAZ). A primeira leitura demora; nas próximas o projeto abre pelo cache." },
@@ -100,7 +101,7 @@ function montaControlesVista() {
     let a = parseFloat(mn.value), b = parseFloat(mx.value);
     if (a > b) { if (document.activeElement === mn) { b = a; mx.value = b; } else { a = b; mn.value = a; } }
     const tudo = a <= parseFloat(mn.min) && b >= parseFloat(mx.max);
-    txt.textContent = tudo ? "tudo" : `${a.toFixed(1)} a ${b.toFixed(1)} m`;
+    txt.textContent = tudo ? "tudo" : `${fmt(a, 1)} a ${fmt(b, 1)} m`;
     cena.setClipAltura(tudo ? -1e9 : zlo + a, tudo ? 1e9 : zlo + b);
   };
   mn.addEventListener("input", atualiza);
@@ -137,7 +138,7 @@ cena && (cena.aoCarregar = (cab) => {
 });
 window.addEventListener("mangue:projeto", (e) => {
   estado.projeto = e.detail;
-  el("projeto-nome").textContent = e.detail && e.detail.id ? `Projeto: ${e.detail.id}` : "Nenhuma nuvem aberta";
+  el("projeto-nome").textContent = e.detail && e.detail.id ? `Projeto: ${e.detail.pasta ? e.detail.pasta.split(/[\\/]/).filter(Boolean).pop() : e.detail.id}` : "Nenhuma nuvem aberta";
 });
 
 vaiPara("abrir");

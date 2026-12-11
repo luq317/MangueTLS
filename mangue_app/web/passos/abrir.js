@@ -11,17 +11,19 @@ export async function monta(ctx) {
       <label>Projetos recentes</label>
       <div class="seletor"><ul id="ab-lista-proj"></ul></div>
     </div>
-    <label>Escolher a nuvem</label>
+    <label for="ab-voxel">Tamanho do voxel de redução (m)</label>
+    <input id="ab-voxel" type="number" min="0.005" max="0.5" step="0.005" value="0.02">
+    <div class="nota">Voxel menor guarda mais detalhe e usa mais memória. Em computador com 8 GB, use 0,02 ou mais.</div>
+    <button id="ab-procurar" class="principal">Procurar nuvem no computador…</button>
+    <div class="nota">Abre a janela de arquivos do sistema. Formatos: E57, LAS, LAZ, XYZ, PTS e CSV. Se a janela não aparecer, ela pode ter aberto atrás do navegador.</div>
+    <label for="ab-nuvem">Ou cole o caminho completo do arquivo</label>
+    <input id="ab-nuvem" type="text" placeholder="Ex.: C:\\Dados\\parcela.e57 ou /Users/nome/parcela.laz" spellcheck="false">
+    <button id="ab-abrir">Abrir este caminho</button>
+    <details id="ab-navegar"><summary>Navegar pelas pastas do usuário</summary>
     <div class="seletor">
       <div class="cam"><button id="ab-sobe" title="Pasta acima">↑</button><span id="ab-pasta"></span></div>
       <ul id="ab-lista"></ul>
-    </div>
-    <label for="ab-nuvem">Ou digite o caminho completo do arquivo</label>
-    <input id="ab-nuvem" type="text" placeholder="Ex.: C:\\Dados\\parcela.e57 ou /Users/nome/parcela.laz" spellcheck="false">
-    <label for="ab-voxel">Tamanho do voxel de redução (m)</label>
-    <input id="ab-voxel" type="number" min="0.005" max="0.5" step="0.005" value="0.02">
-    <div class="nota">Formatos: E57, LAS, LAZ, XYZ, PTS e CSV. Voxel menor guarda mais detalhe e usa mais memória.</div>
-    <button id="ab-abrir" class="principal">Abrir nuvem</button>
+    </div></details>
     <progress id="ab-prog" max="1" value="0" hidden></progress>
     <div id="ab-msg" class="nota"></div>
     <div id="ab-res" class="nota"></div>`;
@@ -89,7 +91,7 @@ export async function monta(ctx) {
   }
 
   async function abre(corpo) {
-    btn.disabled = true; prog.hidden = false; prog.value = 0; msg.textContent = "Iniciando…";
+    btn.disabled = true; procurar.disabled = true; prog.hidden = false; prog.value = 0; msg.textContent = "Iniciando…";
     q("#ab-res").innerHTML = "";
     try {
       const { tarefa } = await api.abrir(corpo);
@@ -107,9 +109,22 @@ export async function monta(ctx) {
       msg.textContent = "";
       avisa(e.message, "erro");
     } finally {
-      btn.disabled = false; prog.hidden = true;
+      btn.disabled = false; procurar.disabled = false; prog.hidden = true;
     }
   }
+
+  const procurar = q("#ab-procurar");
+  procurar.addEventListener("click", async () => {
+    procurar.disabled = true; msg.textContent = "Escolha o arquivo na janela que abriu…";
+    try {
+      const r = await api.escolherArquivo("nuvem");
+      msg.textContent = "";
+      if (!r.caminho) return;  // cancelou
+      campo.value = r.caminho;
+      await abre({ nuvem: r.caminho, voxel: parseFloat(q("#ab-voxel").value) || 0.02 });
+    } catch (e) { msg.textContent = ""; avisa(e.message, "erro"); }
+    finally { procurar.disabled = false; }
+  });
 
   btn.addEventListener("click", () => {
     const caminho = campo.value.trim().replace(/^["']|["']$/g, "");

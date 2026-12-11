@@ -1,6 +1,6 @@
 [project]
 name = "mangue-tls"
-version = "0.3.0.dev0"
+version = "0.3.0"
 description = "MangueTLS: fustes e DAP de manguezal a partir de nuvens TLS"
 requires-python = ">=3.11"
 dependencies = [

@@ -608,6 +608,22 @@ def criar_app(projetos=None, nuvem_inicial=None):
         return FileResponse(str(alvo), filename=alvo.name)
 
     # ---- seletor de arquivos e projetos recentes
+    trava_janela = threading.Lock()
+
+    @app.post("/api/escolher-arquivo")
+    def escolher_arquivo_nativo(dados: dict):
+        """Abre a janela "Abrir arquivo" do sistema e devolve o caminho escolhido ({"caminho": None} se cancelou)."""
+        from .escolher import escolher_arquivo, IndisponivelErro
+        if not trava_janela.acquire(blocking=False):
+            raise ErroApi(409, "Ja existe uma janela de escolha de arquivo aberta. Procure por ela atras do navegador.")
+        try:
+            caminho = escolher_arquivo(str(dados.get("tipo") or "nuvem"), dados.get("inicial") or str(Path.home()))
+        except IndisponivelErro as e:
+            raise ErroApi(501, str(e) + " Digite o caminho do arquivo no campo de texto.")
+        finally:
+            trava_janela.release()
+        return dict(caminho=caminho)
+
     @app.get("/api/arquivos")
     def arquivos(pasta: Optional[str] = None):
         """Lista as subpastas e os arquivos de nuvem de uma pasta. So navega dentro da pasta do usuario: '..', caminhos absolutos de fora

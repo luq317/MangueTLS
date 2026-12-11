@@ -1,33 +1,32 @@
 # MangueTLS: guia rápido
 
-## O que é
-O MangueTLS mede as árvores de uma parcela de manguezal a partir de uma nuvem de pontos do laser scanner (TLS): diâmetro (DAP), altura, densidade e área basal. Você abre a nuvem, recorta a parcela, confere cada árvore e exporta o relatório. O programa abre numa página do **navegador** (Chrome, Edge ou Firefox), mas roda só no seu computador.
+O MangueTLS mede as árvores de uma parcela de manguezal a partir da nuvem do laser scanner (TLS): DAP, altura, densidade e área basal. Abre no **navegador**, mas roda só no seu computador. **Seus dados não saem da máquina.**
 
-> **Seus dados não saem do computador.** O programa não envia nada pela internet. A internet só é usada uma vez, na instalação, para baixar as bibliotecas.
+## Instalar (uma vez)
 
-## Como instalar (uma vez)
-1. Instale o **Python 3.11 ou 3.12** (gratuito): https://www.python.org/downloads/. Baixe, abra o arquivo e clique em "Install Now". Não precisa de administrador.
-2. Dê **duplo clique** no arquivo certo, dentro da pasta `instalar`:
-   - **Windows:** `instalar_e_abrir.bat`
-   - **Mac:** `instalar_e_abrir.command`
-3. Espere. Na primeira vez são alguns minutos (precisa de internet). Quando terminar, o navegador abre sozinho.
+Baixe na página [Releases](https://github.com/luq317/MangueTLS/releases/latest):
 
-Mac: se aparecer "não foi possível abrir porque é de um desenvolvedor não identificado", clique com o botão direito no arquivo, escolha **Abrir** e confirme. Windows: se aparecer "O Windows protegeu o seu PC", clique em **Mais informações** e depois **Executar assim mesmo**.
+- **Windows:** `MangueTLS-Setup-Windows.exe`. Duplo clique e "Avançar". Se aparecer "O Windows protegeu o seu PC", clique em **Mais informações** e depois em **Executar assim mesmo**.
+- **Mac (chip Apple):** `MangueTLS-macOS-AppleSilicon.dmg`. Abra e dê duplo clique em `Abrir_MangueTLS.command`. Se o Mac bloquear, vá em **Ajustes do Sistema > Privacidade e Segurança > Abrir Mesmo Assim**.
 
-Nas vezes seguintes, o mesmo duplo clique só abre o programa (poucos segundos). **Deixe a janela preta aberta enquanto trabalha**; fechar a janela encerra o programa.
+Não precisa de Python nem de administrador.
 
-## Como abrir uma nuvem
-1. Na tela inicial, escolha o arquivo da nuvem (`.e57`, `.las`, `.laz`, `.xyz`, `.pts` ou `.csv`).
-2. Siga os passos na ordem: recortar a parcela, solo e altura, árvores e DAP, revisão, relatório.
-3. Em cada passo, confira o resultado na tela antes de seguir. O botão de desfazer corrige o último erro.
+## Usar
 
-## Onde ficam os projetos
-Cada nuvem aberta vira um projeto na pasta **`MangueTLS_projetos`**, dentro da sua pasta de usuário. Ali ficam suas correções e a pasta `exportacao` com o relatório (PDF), as tabelas (CSV) e a nuvem com o número de cada árvore (LAZ). Ao abrir a mesma nuvem de novo, o programa continua de onde você parou. Os arquivos de instalação ficam em `AppData\Local\MangueTLS` (Windows) ou `Library/Application Support/MangueTLS` (Mac).
+1. Abra o MangueTLS pelo atalho (Windows) ou por `~/Applications/Abrir_MangueTLS.command` (Mac). O navegador abre sozinho. **Deixe a janela preta aberta**: fechá-la encerra o programa.
+2. **Passo 1:** clique em **Procurar nuvem no computador…** e escolha o arquivo (`.e57`, `.las`, `.laz`, `.xyz`, `.pts` ou `.csv`).
+3. Siga os passos na ordem: recortar, solo, árvores (revise cada uma!) e relatório.
+4. O relatório (PDF), as tabelas (CSV) e a nuvem rotulada (LAZ) ficam em `MangueTLS_projetos\<nuvem>\exportacao`, na sua pasta de usuário.
+
+Manual completo, com imagens: [docs/MANUAL.md](docs/MANUAL.md). Limitações: [docs/LIMITACOES.md](docs/LIMITACOES.md).
 
 ## Se travar
-- **Demora ao abrir a nuvem:** arquivos grandes levam minutos. Espere a barra de progresso.
-- **A página não abre sozinha:** copie o endereço que aparece na janela preta (algo como `http://127.0.0.1:8765/`) e cole no navegador.
-- **"Python não encontrado":** instale o Python 3.11 ou 3.12 (passo 1) e repita o duplo clique.
-- **Instalação falhou:** confira a internet e dê duplo clique de novo; ele continua de onde parou. O registro fica no arquivo `instalacao.log`, na pasta de instalação acima.
-- **"Projeto já aberto em outra sessão":** feche a outra aba ou janela do MangueTLS e tente de novo.
-- **Nada resolveu:** feche a janela preta, abra de novo e, se persistir, envie o `instalacao.log` e uma foto da tela para o Lucas.
+
+- **A página não abre:** copie o endereço da janela preta (`http://127.0.0.1:…`) para o navegador.
+- **A janela de arquivos não aparece:** pode estar atrás do navegador. Ou cole o caminho do arquivo no campo de texto do passo 1.
+- **"Faltou memória":** feche outros programas ou use voxel maior (0,03 ou 0,05).
+- **Nada resolveu:** envie ao Lucas uma foto da tela e o texto da janela preta, ou abra uma [issue](https://github.com/luq317/MangueTLS/issues). Não envie a nuvem.
+
+## Sem instalador (Linux, Mac Intel ou desenvolvimento)
+
+Com Python 3.11 ou 3.12 instalado, dê duplo clique em `instalar/instalar_e_abrir.bat` (Windows) ou `instalar/instalar_e_abrir.command` (Mac). Na primeira vez ele instala as bibliotecas (precisa de internet); depois só abre. Detalhes em [docs/DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md).

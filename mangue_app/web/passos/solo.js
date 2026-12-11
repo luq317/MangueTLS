@@ -1,5 +1,6 @@
 // Passo 3: solo (MDT) e altura normalizada. Roda o MDT no recorte, mostra a malha do terreno sobre a nuvem,
 // a altura normalizada (altura acima do solo) e o aviso quando falta chão em mais de 30% das células.
+const fmt = (v, d) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const CAMADA = "mdt";
 
 export function monta(ctx) {
@@ -51,7 +52,7 @@ export function monta(ctx) {
     if (cena.pedeQuadro) cena.pedeQuadro();
   }
   function mostra(r) {
-    q("#so-res").innerHTML = `Altura acima do solo: mediana <b>${r.altura.p50_m.toFixed(1)} m</b>, 95% dos pontos abaixo de <b>${r.altura.p95_m.toFixed(1)} m</b>, máxima ${r.altura.max_m.toFixed(1)} m.<br>` +
+    q("#so-res").innerHTML = `Altura acima do solo: mediana <b>${fmt(r.altura.p50_m, 1)} m</b>, 95% dos pontos abaixo de <b>${fmt(r.altura.p95_m, 1)} m</b>, máxima ${fmt(r.altura.max_m, 1)} m.<br>` +
       `Pontos no recorte: ${r.pontos.toLocaleString("pt-BR")}. Células do MDT sem ponto do chão: ${r.lacuna_solo == null ? "?" : (100 * r.lacuna_solo).toFixed(0) + "%"}.`;
     const av = q("#so-aviso");
     av.hidden = !r.aviso; av.textContent = r.aviso || "";

@@ -1,0 +1,12 @@
+MangueTLS para Mac (chip Apple, M1 ou mais novo)
+
+1. De duplo clique em Abrir_MangueTLS.command.
+   Se o Mac disser que nao pode abrir porque e de desenvolvedor nao identificado:
+   - abra Ajustes do Sistema > Privacidade e Seguranca, desca ate o aviso do
+     "Abrir_MangueTLS.command" e clique em "Abrir Mesmo Assim"; ou
+   - clique com o botao direito no arquivo, escolha Abrir e confirme (macOS 14 ou anterior).
+2. Na primeira vez, o programa e copiado para a pasta Aplicativos do seu usuario
+   (~/Applications/MangueTLS). Depois disso voce pode ejetar este disco.
+3. O navegador abre sozinho. Deixe a janela do Terminal aberta enquanto usa o programa.
+
+Manual com imagens: https://github.com/luq317/MangueTLS/blob/main/docs/MANUAL.md

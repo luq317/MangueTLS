@@ -44,6 +44,7 @@ export const api = {
   desfazer: () => pede("POST", "/api/desfazer", {}),
   arquivos: (pasta) => pede("GET", "/api/arquivos" + (pasta ? `?pasta=${encodeURIComponent(pasta)}` : "")),
   projetos: () => pede("GET", "/api/projetos"),
+  escolherArquivo: (tipo, inicial) => pede("POST", "/api/escolher-arquivo", { tipo, inicial }),
   exportar: (corpo) => pede("POST", "/api/exportar", corpo || {}),
 
   // Espera uma tarefa em segundo plano; chama onProgresso({progresso, mensagem}) e devolve o resultado.

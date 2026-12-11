@@ -24,21 +24,17 @@ jobs:
         run: python -m pytest -q -x
       - name: Empacotar
         run: >
-          pyinstaller packaging/launcher.py --name MangueTLS --noconfirm --onedir
-          --paths . --add-data "mangue_app/web${{ runner.os == 'Windows' && ';' || ':' }}mangue_app/web"
+          pyinstaller packaging/launcher.py --name MangueTLS --noconfirm --onedir --icon packaging/icone/mangue.${{ runner.os == 'Windows' && 'ico' || 'icns' }}
+          --paths . --collect-submodules mangue_app --collect-submodules tls_mangue --add-data "mangue_app/web${{ runner.os == 'Windows' && ';' || ':' }}mangue_app/web"
           --collect-all laspy --collect-all lazrs --collect-all e57
           --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto
           --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.lifespan.on
           --hidden-import reportlab --hidden-import openpyxl --hidden-import PIL
-      - name: Teste do executavel
+      - name: Teste do executavel (abre nuvem, solo, deteccao e relatorio)
         shell: bash
         run: |
-          mkdir -p smoke
           if [ "$RUNNER_OS" = "Windows" ]; then EXE=dist/MangueTLS/MangueTLS.exe; else EXE=dist/MangueTLS/MangueTLS; fi
-          "$EXE" --sem-navegador --porta 8799 --projetos smoke &
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8799/ >/dev/null && ok=1 && break; sleep 1; done
-          [ "$ok" = "1" ] || { echo "executavel nao subiu"; exit 1; }
-          curl -sf http://127.0.0.1:8799/ | grep -qi "<html" && echo OK
+          python packaging/smoke_test.py "$EXE"
       - name: Instalador Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -52,11 +48,12 @@ jobs:
         run: |
           mkdir -p dist_final stage
           cp -R dist/MangueTLS stage/MangueTLS
-          cat > stage/Abrir_MangueTLS.command <<'EOS'
-          #!/bin/bash
-          cd "$(dirname "$0")/MangueTLS" && xattr -dr com.apple.quarantine . 2>/dev/null; exec ./MangueTLS
-          EOS
+          echo "${{ github.ref_name }}-${{ github.sha }}" > stage/MangueTLS/VERSAO.txt
+          cp packaging/Abrir_MangueTLS.command stage/
           chmod +x stage/Abrir_MangueTLS.command
+          cp packaging/LEIA-ME-mac.txt stage/LEIA-ME.txt
+          cp packaging/icone/mangue.icns stage/.VolumeIcon.icns
+          SetFile -a C stage 2>/dev/null || true
           hdiutil create -volname MangueTLS -srcfolder stage -ov -format UDZO dist_final/MangueTLS-macOS-AppleSilicon.dmg
       - uses: actions/upload-artifact@v4
         with:
@@ -67,4 +64,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist_final/*
-          prerelease: true
+          body_path: packaging/NOTAS_VERSAO.md
+          prerelease: false
+          make_latest: true

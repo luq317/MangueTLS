@@ -1,5 +1,6 @@
 // Passo 2: recortar a parcela. Retângulo (3 cliques) ou polígono (um clique por vértice) desenhados na vista de cima,
 // cantos de um CSV (x,y) ou sugestão automática. O contorno aparece sobre a nuvem e a área em m² é mostrada.
+const fmt = (v, d) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const NOME_CAMADA = "recorte";
 
 export function monta(ctx) {
@@ -86,7 +87,7 @@ export function monta(ctx) {
     if (!r) { info.textContent = "Ainda sem recorte (o padrão é uma janela de 15 m × 15 m no centro da nuvem)."; return; }
     info.innerHTML = `${proposto ? "<b>Proposto (não aplicado)</b>" : "<b>Recorte aplicado</b>"}: área <b>${r.area_m2.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} m²</b>` +
       (r.pontos_dentro != null ? `, ${r.pontos_dentro.toLocaleString("pt-BR")} pontos dentro` : "") +
-      (r.poligono ? `, polígono de ${r.poligono.length} vértices` : `, retângulo ${r.w.toFixed(1)} × ${r.h.toFixed(1)} m, ${r.ang.toFixed(0)}°`);
+      (r.poligono ? `, polígono de ${r.poligono.length} vértices` : `, retângulo ${fmt(r.w, 1)} × ${fmt(r.h, 1)} m, ${r.ang.toFixed(0)}°`);
     if (!r.poligono) { q("#rc-cx").value = r.cx.toFixed(2); q("#rc-cy").value = r.cy.toFixed(2); q("#rc-w").value = r.w.toFixed(2); q("#rc-h").value = r.h.toFixed(2); q("#rc-ang").value = r.ang.toFixed(1); }
     btnAplicar.disabled = !proposto;
   }
@@ -199,7 +200,7 @@ export function monta(ctx) {
       const r = await api.recorte({ poligono: pts, coordenadas });
       atual = r; estado.recorte = r; estado.solo = false; proposto = null;
       mostra(); redesenha(); if (cena) cena.olhaDeCima();
-      avisa(`Cantos importados: ${r.area_m2.toFixed(1)} m². Se o contorno não caiu sobre a nuvem, troque o sistema de coordenadas e importe de novo.`, "ok");
+      avisa(`Cantos importados: ${fmt(r.area_m2, 1)} m². Se o contorno não caiu sobre a nuvem, troque o sistema de coordenadas e importe de novo.`, "ok");
     } catch (e) { avisa(e.message, "erro"); }
     ev.target.value = "";
   });

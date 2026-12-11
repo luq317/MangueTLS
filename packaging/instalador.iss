@@ -11,6 +11,11 @@ OutputBaseFilename=MangueTLS-Setup-Windows
 Compression=lzma2
 SolidCompression=yes
 DisableProgramGroupPage=yes
+SetupIconFile=icone\mangue.ico
+UninstallDisplayIcon={app}\MangueTLS.exe
+AppPublisher=NEMA/UERJ
+AppPublisherURL=https://github.com/luq317/MangueTLS
+WizardStyle=modern
 [Files]
 Source: "..\dist\MangueTLS\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 [Icons]

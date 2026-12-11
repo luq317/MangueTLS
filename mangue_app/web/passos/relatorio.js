@@ -1,5 +1,6 @@
 // Passo 6: relatório e exportação. Gera o relatório (PDF e HTML), a tabela de árvores (CSV), o resumo da parcela e a nuvem em LAZ
 // com o número da árvore e a classe de cada ponto. Planilha de campo opcional: o relatório traz a comparação com ela.
+const fmt = (v, d) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const ROTULOS = {
   relatorio_pdf: ["Relatório (PDF)", "pdf"],
   relatorio_html: ["Relatório (HTML)", "abrir"],
@@ -19,6 +20,7 @@ export async function monta(ctx) {
     <div id="rl-vazio" class="aviso-caixa" hidden></div>
     <label for="rl-plan">Planilha de campo (opcional, .xlsx ou .csv)</label>
     <input id="rl-plan" type="text" placeholder="Caminho da planilha; deixe vazio para não comparar" spellcheck="false">
+    <button id="rl-procurar">Procurar planilha…</button>
     <label for="rl-aba">Aba da parcela (só para .xlsx; vazio = procurar)</label>
     <input id="rl-aba" type="text" placeholder="Ex.: H2-L" spellcheck="false">
     <div class="nota">CSV: colunas <b>dap</b> (cm) e, se tiver, <b>altura</b> (m) e <b>cond</b> (v/m).</div>
@@ -36,7 +38,7 @@ export async function monta(ctx) {
       const r = await api.arvores();
       n = (r.arvores || []).filter((a) => !a.deleted).length;
       const res = await api.resumo().catch(() => null);
-      q("#rl-resumo").innerHTML = n ? `<b>${n}</b> árvores na parcela${res && res.area_m2 ? ` (${res.area_m2.toFixed(1)} m²)` : ""}.` : "";
+      q("#rl-resumo").innerHTML = n ? `<b>${n}</b> árvores na parcela${res && res.area_m2 ? ` (${fmt(res.area_m2, 1)} m²)` : ""}.` : "";
     } catch (e) {
       n = 0; q("#rl-resumo").textContent = "";
       if (e.codigo !== 409) avisa(e.message, "erro");
@@ -70,7 +72,7 @@ export async function monta(ctx) {
       ul.appendChild(li);
     });
     const res = q("#rl-res");
-    res.innerHTML = `<p class="nota">Pronto: <b>${r.n_arvores}</b> árvores, área ${r.area_m2.toFixed(1)} m². Pasta: <span class="caminho"></span></p>`;
+    res.innerHTML = `<p class="nota">Pronto: <b>${r.n_arvores}</b> árvores, área ${fmt(r.area_m2, 1)} m². Pasta: <span class="caminho"></span></p>`;
     res.querySelector(".caminho").textContent = r.pasta;
     res.appendChild(ul);
     (r.avisos || []).forEach((m) => { const d = document.createElement("div"); d.className = "aviso-caixa"; d.textContent = m; res.appendChild(d); });
@@ -82,6 +84,12 @@ export async function monta(ctx) {
     }
   }
 
+  q("#rl-procurar").addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    try { const r = await api.escolherArquivo("planilha"); if (r.caminho) q("#rl-plan").value = r.caminho; }
+    catch (e) { avisa(e.message, "erro"); }
+    finally { ev.target.disabled = false; }
+  });
   q("#rl-gerar").addEventListener("click", async () => {
     const btn = q("#rl-gerar"), prog = q("#rl-prog"), msg = q("#rl-msg");
     const planilha = q("#rl-plan").value.trim().replace(/^["']|["']$/g, ""), aba = q("#rl-aba").value.trim();

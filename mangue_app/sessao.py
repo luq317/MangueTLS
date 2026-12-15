@@ -1,22 +1,27 @@
 """Sessao: estado da parcela, recorte, solo, troncos, medicao manual, resumo e desfazer (sem interface).
 Logica movida da antiga classe Parcela (mangue_viewer/engine.py) sem mudar os algoritmos nem as chamadas ao motor tls_mangue;
 saiu so o que dependia de Qt. Acrescentados: desfazer(), estado serializavel (projeto) e avisos de progresso."""
-import copy, math, time, json
+import collections, copy, logging, math, time, json
 from pathlib import Path
 import numpy as np
 import pandas as pd
 from matplotlib.path import Path as MplPath
 
+from .registro import Cronometro, interpreta_linha
 from tls_mangue.config import Params
 from tls_mangue.io_clouds import read_cloud, thin_voxel
 from tls_mangue.preprocess import preprocess
 from tls_mangue.ground import build_dtm, normalize_height
 from tls_mangue.stems import detect_stems, _stem_height
 
+log = logging.getLogger("mangue_app")
+
 SPECIES = ["?", "Rh", "Av", "Lg"]
 CONDS = ["?", "v", "m"]  # ? = nao classificado, v = viva, m = morta
 MSG_ZERO_FUSTES = ("Nenhum fuste foi encontrado no recorte. Confira se o recorte está sobre a parcela, se o solo está certo "
                    "(passo 3) e se a nuvem tem troncos visíveis acima do chão.")
+MSG_CACHE_ANTIGO = "Este projeto foi aberto numa versão anterior. Releia o arquivo para ver a cor."
+MSG_CAMADAS_SOBREPOSTAS = "As camadas escolhidas se sobrepõem; pontos repetidos são juntados."
 LIMITE_LACUNA_SOLO = 0.30  # acima dessa fracao de celulas do MDT sem ponto do chao, o solo da aviso
 
 
@@ -115,6 +120,37 @@ class _Historico(list):
         super().append(reg)
 
 
+def desloca_recorte(crop, dx, dy):
+    """Copia do recorte com o centro (e os vertices do poligono, se houver) deslocados por (dx, dy) m."""
+    c = dict(crop)
+    c["cx"] = float(c["cx"]) + dx
+    c["cy"] = float(c["cy"]) + dy
+    if c.get("poligono"):
+        c["poligono"] = [[float(x) + dx, float(y) + dy] for x, y in c["poligono"]]
+    return c
+
+
+def desloca_estado(d, dx, dy):
+    """Copia do estado de correcoes.json (Sessao.estado) com toda coordenada local deslocada por (dx, dy) m: recorte (centro e poligono),
+    arvores (x, y e o termo constante dos polinomios do eixo _bx e _by) e as linhas do historico que guardam x e y.
+    Serve quando a origem local da nuvem muda (outra escolha de camadas): a posicao no mundo (UTM) fica a mesma."""
+    d = copy.deepcopy(d)
+    if d.get("recorte"):
+        d["recorte"] = desloca_recorte(d["recorte"], dx, dy)
+    for a in d.get("arvores", []):
+        for k, delta in (("x", dx), ("y", dy)):
+            if a.get(k) is not None:
+                a[k] = float(a[k]) + delta
+        for k, delta in (("_bx", dx), ("_by", dy)):
+            if a.get(k):
+                a[k] = [float(v) for v in a[k]]
+                a[k][-1] += delta  # o ultimo coeficiente de np.polyval e o termo constante
+    for r in d.get("correcoes", []):
+        if isinstance(r, dict) and r.get("x") is not None and r.get("y") is not None:
+            r["x"], r["y"] = round(float(r["x"]) + dx, 2), round(float(r["y"]) + dy, 2)
+    return d
+
+
 ORDENAVEIS = ("stem_id", "sp", "cond", "dbh_cm", "height_m", "quality", "arc_deg", "circle_rmse_cm", "raiz")
 
 
@@ -125,7 +161,11 @@ class Sessao:
         self.path = None
         self.origin = np.zeros(3)
         self.raw = None          # (N,3) local (origem subtraida)
-        self.disp = None         # subamostra para a tela
+        self.disp = None         # subamostra para a tela (raw[disp_idx])
+        self.disp_idx = None     # indices de raw que formam disp
+        self.rgb = None          # (N,3) uint8, mesmos indices de raw; None se a nuvem nao tem cor
+        self.inten = None        # (N,) uint16, idem
+        self.info_leitura = None  # {"leitor", "camadas"} gravado no cache; None em cache de versao anterior
         self.crop = dict(cx=0.0, cy=0.0, w=15.0, h=15.0, ang=0.0)
         self.xyz_n = None        # dentro do recorte, z = altura acima do solo
         self.xyz_ground = None   # mesmo recorte com z original
@@ -142,52 +182,123 @@ class Sessao:
         self.solo_pendente = False  # True depois de reabrir um projeto: xyz_n e o MDT ainda nao foram refeitos
 
     # ---------- 1. carregar ----------
-    def carregar(self, path, thin=0.02, n_tela=3_000_000, cache=None):
-        """cache: arquivo .npz da nuvem reduzida (do projeto). Se existir, e usado; se nao, a leitura o cria."""
+    def carregar(self, path, thin=0.02, n_tela=3_000_000, cache=None, camadas=None, progress=None):
+        """cache: arquivo .npz da nuvem reduzida (do projeto). Se existir, e usado; se nao, a leitura o cria.
+        camadas: indices dos scans do E57 a ler (None = escolha automatica). rgb e inten (ou None) seguem os indices de raw;
+        disp_idx sao os indices de raw que formam disp. Cache sem a chave `info` e de versao anterior: abre sem cor."""
         self.path = str(path)
         if cache is not None and Path(cache).exists():
             with np.load(cache) as z:
                 loc, origin = np.array(z["loc"]), np.array(z["origin"])
+                rgb = np.array(z["rgb"]) if "rgb" in z.files else None
+                inten = np.array(z["inten"]) if "inten" in z.files else None
+                info = json.loads(str(z["info"])) if "info" in z.files else None
         else:
-            loc, origin = self._ler_em_processo(path, thin, cache)
+            loc, origin, rgb, inten, info = self._ler_em_processo(path, thin, cache, camadas=camadas, progress=progress)
         self.origin = origin
         self.estacoes = self._estacoes_locais(path, origin)
-        self.raw = loc
-        self.disp = self._subamostra(self.raw, n_tela)
+        self.raw, self.rgb, self.inten, self.info_leitura = loc, rgb, inten, info
+        with Cronometro("subamostra_tela", {}):
+            self.disp_idx = self._indices_tela(len(self.raw), n_tela)
+            self.disp = self.raw if len(self.disp_idx) == len(self.raw) else self.raw[self.disp_idx]
         c = self.raw[:, :2]
         self.crop = dict(cx=float((c[:, 0].min() + c[:, 0].max()) / 2), cy=float((c[:, 1].min() + c[:, 1].max()) / 2), w=15.0, h=15.0, ang=0.0)
-        return dict(n=len(self.raw), n_tela=len(self.disp), extent=(self.raw.max(0) - self.raw.min(0)).tolist())
+        return dict(n=len(self.raw), n_tela=len(self.disp), extent=(self.raw.max(0) - self.raw.min(0)).tolist(),
+                    tem_cor=rgb is not None, tem_intensidade=inten is not None,
+                    aviso_cor=MSG_CACHE_ANTIGO if info is None else None,
+                    leitor=(info or {}).get("leitor"), aviso_camadas=self._aviso_camadas(path, info))
 
     @staticmethod
-    def _ler_em_processo(path, thin, cache=None):
-        """Le e reduz a nuvem num subprocesso (o servidor nao congela). Retorna (xyz float32 local, origem float64).
-        Com cache (caminho .npz do projeto) o resultado fica gravado la; sem cache usa uma pasta temporaria."""
-        import subprocess, sys, tempfile, os
+    def _aviso_camadas(path, info):
+        """Aviso quando duas das camadas lidas tem a caixa de uma dentro da outra (os pontos se repetem e sao juntados)."""
+        lidas = (info or {}).get("camadas")
+        if not lidas or len(lidas) < 2 or Path(path).suffix.lower() != ".e57":
+            return None
+        try:
+            from tls_mangue.e57_stream import listar_scans
+            from tls_mangue.leitura import dentro_de
+            scans = listar_scans(str(path))
+            return MSG_CAMADAS_SOBREPOSTAS if any(d is not None for d in dentro_de([scans[i] for i in lidas])) else None
+        except Exception as e:
+            log.warning("aviso de camadas sobrepostas nao pode ser calculado (%s: %s)", type(e).__name__, e)
+            return None
+
+    @staticmethod
+    def _ler_em_processo(path, thin, cache=None, camadas=None, progress=None):
+        """Le e reduz a nuvem num subprocesso (o servidor nao congela). Retorna (xyz float32 local, origem float64, rgb, inten, info);
+        rgb e inten sao None quando a nuvem nao tem cor ou intensidade.
+        Com cache (caminho .npz do projeto) o resultado fica gravado la; sem cache usa uma pasta temporaria.
+        O leitor avisa progresso, tempos e nome do leitor por linhas no stdout (ver registro.interpreta_linha)."""
+        import shutil, subprocess, sys, tempfile, os, time
         raiz = str(Path(__file__).resolve().parent.parent)  # pasta que contem mangue_app e tls_mangue
+        progress = progress or (lambda f, msg="": None)
         with tempfile.TemporaryDirectory() as tmp:
             dst = os.path.join(tmp, "nuvem.npz")
             env = dict(os.environ); env["PYTHONPATH"] = raiz + os.pathsep + env.get("PYTHONPATH", "")
+            env["PYTHONIOENCODING"] = "utf-8"  # nomes de camada e mensagens com acento chegam inteiros (no Windows o padrao nao e utf-8)
             kw = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # sem janela de console no Windows
-            r = subprocess.run([sys.executable, "-m", "mangue_app.leitor", str(path), dst, str(thin)], cwd=raiz, env=env,
-                               capture_output=True, text=True, **kw)
-            if r.returncode != 0 or not os.path.exists(dst):
-                msg = (r.stderr or "").strip().splitlines()
-                raise ErroSessao("Falha ao ler a nuvem: " + (msg[-1] if msg else f"codigo {r.returncode}. Pode faltar memoria."), 422)
-            with np.load(dst) as z:  # fecha o arquivo antes de apagar a pasta temporaria (o Windows nao apaga arquivo aberto)
-                loc, origin = np.array(z["loc"]), np.array(z["origin"])
+            cmd = [sys.executable, "-m", "mangue_app.leitor", str(path), dst, str(thin)]
+            if camadas:
+                cmd += ["--camadas", ",".join(str(int(i)) for i in camadas)]
+            t0 = time.perf_counter()
+            # stderr junto do stdout: um pipe so, lido ate o fim (nenhum dos dois enche e trava o leitor)
+            proc = subprocess.Popen(cmd, cwd=raiz, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    encoding="utf-8", errors="replace", **kw)
+            outras = collections.deque(maxlen=200)  # as ultimas linhas que nao sao do protocolo (a ultima e a mensagem de erro)
+            decimo = -1
+            try:
+                for linha in proc.stdout:
+                    ev = interpreta_linha(linha)
+                    if ev is None:
+                        if linha.strip():
+                            outras.append(linha.strip())
+                            log.info("leitor: %s", linha.strip())  # motivo do leitor lento, traceback do filho...
+                    elif ev[0] == "progresso":
+                        progress(0.05 + 0.85 * min(max(ev[1], 0.0), 1.0), ev[2])
+                        if int(ev[1] * 10) > decimo:  # uma linha a cada 10% do trabalho do leitor, com o tempo decorrido
+                            decimo = int(ev[1] * 10)
+                            log.info("leitor progresso %d%% (%.1f s)", decimo * 10, time.perf_counter() - t0)
+                    elif ev[0] == "velocidade":
+                        log.info("velocidade_leitura mb_s=%.1f", ev[1])
+                    elif ev[0] == "tempo":
+                        log.info("tempo etapa=%s s=%.2f", ev[1], ev[2])
+                    elif ev[0] == "leitor":
+                        log.info("leitura leitor=%s", ev[1])
+            except BaseException:
+                proc.kill()  # nada de filho solto segurando o arquivo da pasta temporaria
+                raise
+            finally:
+                proc.stdout.close()
+                codigo = proc.wait()
+            log.info("tempo etapa=subprocesso_leitor s=%.2f", time.perf_counter() - t0)
+            if codigo != 0 or not os.path.exists(dst):
+                raise ErroSessao("Falha ao ler a nuvem: " + (outras[-1] if outras else f"codigo {codigo}. Pode faltar memoria."), 422)
+            with Cronometro("carregar_npz", {}):
+                with np.load(dst) as z:  # fecha o arquivo antes de apagar a pasta temporaria (o Windows nao apaga arquivo aberto)
+                    loc, origin = np.array(z["loc"]), np.array(z["origin"])
+                    rgb = np.array(z["rgb"]) if "rgb" in z.files else None
+                    inten = np.array(z["inten"]) if "inten" in z.files else None
+                    info = json.loads(str(z["info"])) if "info" in z.files else None
             if cache is not None:  # grava no projeto de forma atomica (arquivo parcial nunca vira cache)
                 Path(cache).parent.mkdir(parents=True, exist_ok=True)
                 parcial = str(cache) + ".parcial.npz"
-                np.savez(parcial, loc=loc, origin=origin)
-                os.replace(parcial, str(cache))
-        return loc, origin
+                with Cronometro("copiar_cache", {}):
+                    shutil.copyfile(dst, parcial)
+                    os.replace(parcial, str(cache))
+        return loc, origin, rgb, inten, info
+
+    @staticmethod
+    def _indices_tela(n, n_max):
+        """Indices de raw que vao para a tela: todos se couberem, senao n_max sorteados (semente fixa), em ordem."""
+        if n <= n_max:
+            return np.arange(n)
+        return np.sort(np.random.default_rng(0).choice(n, n_max, replace=False))
 
     @staticmethod
     def _subamostra(xyz, n_max):
         if len(xyz) <= n_max:
             return xyz
-        rng = np.random.default_rng(0)
-        return xyz[np.sort(rng.choice(len(xyz), n_max, replace=False))]
+        return xyz[Sessao._indices_tela(len(xyz), n_max)]
 
     # ---------- 2. recorte ----------
     # O recorte e um retangulo girado (cx, cy, w, h, ang) ou, se crop["poligono"] existir, um poligono simples qualquer

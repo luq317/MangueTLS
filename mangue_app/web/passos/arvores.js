@@ -270,6 +270,7 @@ export async function monta(ctx) {
   function centraliza(id) {
     const a = lista.find((x) => x.stem_id === id);
     if (!a || !cena || !T) return;
+    if (cena.cameraNormal) cena.cameraNormal();   // se alguém deixou a vista de cima distante (botão "De cima"), volta ao zoom 1
     const alvo = new T.Vector3(a.x, a.y, zBase(a) + 1.5);
     const dir = cena.camera.position.clone().sub(cena.controles.target);
     const dist = Math.min(Math.max(dir.length(), 4), 9);
@@ -452,7 +453,7 @@ export async function monta(ctx) {
     const prog = q("#arv-prog"), msg = q("#arv-msg");
     prog.hidden = false; prog.value = 0;
     q("#arv-det").disabled = true;
-    const espera = async (r) => api.tarefa(r.tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.mensagem || ""; });
+    const espera = async (r) => api.tarefa(r.tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.texto; });
     try {
       if (reprocessa || !estado.solo) { await espera(await api.solo()); estado.solo = true; }
       let det;

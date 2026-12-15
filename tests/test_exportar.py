@@ -182,10 +182,12 @@ def test_mimetypes_fixos(monkeypatch):
     for ext in (".js", ".mjs", ".css"):
         mimetypes.add_type("text/plain", ext)
     assert mimetypes.guess_type("x.js")[0] == "text/plain"
+    from tls_mangue import __version__
     cli = TestClient(criar_app())
     for url, tipo in (("/app.js", "text/javascript"), ("/vista.js", "text/javascript"), ("/vendor/three.module.js", "text/javascript"),
                       ("/estilos.css", "text/css")):
-        r = cli.get(url)
+        url = f"/tela/{__version__}{url}"
+        r = cli.get(url, follow_redirects=False)
         assert r.status_code == 200, url
         assert r.headers["content-type"].split(";")[0] == tipo, (url, r.headers["content-type"])
     assert mimetypes.guess_type("x.mjs")[0] == "text/javascript"

@@ -96,7 +96,7 @@ export async function monta(ctx) {
     btn.disabled = true; prog.hidden = false; prog.value = 0; msg.textContent = "Iniciando…"; q("#rl-res").innerHTML = "";
     try {
       const { tarefa } = await api.exportar({ planilha: planilha || null, aba: aba || null });
-      const r = await api.tarefa(tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.mensagem || ""; });
+      const r = await api.tarefa(tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.texto; });
       estado.ultimaExportacao = r;
       mostra(r);
       avisa("Relatório e arquivos gerados.", "ok");

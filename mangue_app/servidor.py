@@ -22,14 +22,18 @@ from urllib.parse import unquote
 import numpy as np
 from fastapi import Body, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .exportar import MSG_SEM_ARVORES, arvores_ativas, exportar as exporta_parcela, nome_seguro
 from .projeto import Projeto, id_do_projeto
+from .recorte_arquivo import salvar_recorte_laz
 from .sessao import ErroSessao, SPECIES, CONDS, MSG_ZERO_FUSTES
+from tls_mangue.e57_stream import listar_scans, escolher_scans, tem_cor, tem_intensidade
+from tls_mangue.leitura import dentro_de
+from tls_mangue import __version__ as VERSAO
 
 log = logging.getLogger("mangue_app")
 
@@ -127,8 +131,10 @@ class Estado:
             res = fn(progresso)
             t.update(resultado=limpa(res), progresso=1.0, mensagem="Concluido", estado="concluida")
         except (ErroSessao, ErroApi) as e:
+            log.warning("Tarefa %s (%s) falhou: %s", tid, t["titulo"], getattr(e, "mensagem", None) or e)
             t.update(estado="erro", codigo=getattr(e, "codigo", 422), mensagem=getattr(e, "mensagem", None) or str(e))
         except MemoryError:
+            log.error("Tarefa %s (%s): faltou memoria", tid, t["titulo"])
             t.update(estado="erro", codigo=507, mensagem="Faltou memoria. Feche outros programas ou use um voxel maior.")
         except Exception:
             log.exception("Falha na tarefa %s (%s)", tid, t["titulo"])
@@ -157,6 +163,13 @@ class AbrirIn(BaseModel):
     nuvem: Optional[str] = None
     pasta: Optional[str] = None
     voxel: float = Field(0.02, gt=0.0, le=0.5)
+    camadas: Optional[List[int]] = None  # scans do E57 a ler (None = escolha automatica)
+    reler: bool = False  # descarta o cache do projeto e le o arquivo de novo
+
+
+class RegistroIn(BaseModel):
+    evento: str = Field(pattern=r"^[\w.-]{1,64}$")  # sem espaco nem quebra de linha: nao forja linha no log.txt
+    segundos: float
 
 
 class RecorteIn(BaseModel):
@@ -207,18 +220,30 @@ def _quantiza(v, lo, hi):
     return np.clip((v - lo) / (hi - lo) * 255.0, 0, 255).astype(np.uint8)
 
 
-def _empacota(sess, xyz, valores, modo, total, n_pedido):
+def _empacota(sess, xyz, valores, modo, total, n_pedido, so_recorte=False):
     xyz = np.ascontiguousarray(xyz, dtype="<f4")
-    valores = np.ascontiguousarray(valores, dtype=np.uint8)
+    valores = np.ascontiguousarray(valores, dtype=np.uint8)  # modo rgb: (n, 3), intercalado r g b
     n = len(xyz)
     ext = (sess.raw.max(0) - sess.raw.min(0)).tolist() if sess.raw is not None and len(sess.raw) else [0, 0, 0]
-    cab = dict(n=n, campos=["x", "y", "z", "valor"], tipos=["f4", "f4", "f4", "u1"], modo=modo, extent=ext,
+    campos, tipos = (["x", "y", "z", "r", "g", "b"], ["f4"] * 3 + ["u1"] * 3) if modo == "rgb" else (["x", "y", "z", "valor"], ["f4"] * 3 + ["u1"])
+    cab = dict(n=n, campos=campos, tipos=tipos, modo=modo, extent=ext,
                origin=sess.origin.tolist(), total=int(total), limite=LIMITE_AMOSTRA)
+    if so_recorte:
+        cab["so_recorte"] = True
     return Response(content=json.dumps(limpa(cab)).encode("utf-8") + b"\n" + xyz.tobytes() + valores.tobytes(),
                     media_type="application/octet-stream")
 
 
-def _valores(sess, xyz, modo, zlim):
+def _valores(sess, xyz, modo, zlim, idx=None):
+    """idx: indices de sess.raw dos pontos de xyz; so os modos rgb e intensidade precisam deles."""
+    if modo == "rgb":
+        if sess.rgb is None:
+            raise ErroApi(400, "Este arquivo não tem cor.")
+        return sess.rgb[idx]
+    if modo == "intensidade":
+        if sess.inten is None:
+            raise ErroApi(400, "Este arquivo não tem intensidade.")
+        return (sess.inten[idx] >> 8).astype(np.uint8)
     if modo == "altura":
         return _quantiza(xyz[:, 2], *zlim)
     if modo == "altura_norm":  # altura acima do solo (0 a 20 m); sem MDT calculado, cai para zeros
@@ -360,47 +385,82 @@ def criar_app(projetos=None, nuvem_inicial=None):
             if nuvem is None:
                 novo.abrir_existente(progresso)
             else:
-                novo.abrir(nuvem, dados.voxel, progresso)
+                novo.abrir(nuvem, dados.voxel, progresso, camadas=dados.camadas, reler=dados.reler)
             with estado.trava:
                 if estado.projeto is not None:
                     estado.projeto.fechar()
                 estado.projeto = novo
             s = novo.sessao
             return dict(id=novo.id, pasta=str(novo.pasta), n=int(len(s.raw)), n_tela=int(len(s.disp)), extent=(s.raw.max(0) - s.raw.min(0)).tolist(),
-                        origin=s.origin.tolist(), recorte=s.crop, n_arvores=len(s.stems), reaberto=bool(s.stems))
+                        origin=s.origin.tolist(), recorte=s.crop, n_arvores=len(s.stems), reaberto=bool(s.stems), **novo.info_carga)
 
         tid = estado.lancar("Abrir a nuvem", trabalho)
         return dict(id=id_do_projeto(pasta), tarefa=tid)
 
     # ---- nuvem
+    @app.get("/api/nuvem/camadas")
+    def nuvem_camadas(caminho: str):
+        """Camadas (scans) do E57 antes de abrir: para escolher quais ler. Outros formatos nao tem camadas."""
+        arq = Path(caminho).expanduser()
+        if not arq.exists():
+            raise ErroApi(404, f"Arquivo da nuvem nao encontrado: {arq}")
+        vazio = dict(camadas=[], sugeridas=[])
+        if arq.suffix.lower() != ".e57":
+            return vazio
+        try:
+            scans = listar_scans(str(arq))
+        except Exception as e:  # o leitor tambem cai no pacote e57 nesse caso: o arquivo abre, so sem escolha de camadas
+            log.warning("camadas: nao foi possivel listar os scans de %s: %s", arq, e)
+            return vazio
+        dentro = dentro_de(scans)
+        camadas = [dict(i=sc["i"], nome=sc["nome"], n=sc["n"], pose=bool(sc["pose"]), cor=tem_cor(sc),
+                        intensidade=tem_intensidade(sc), dentro_de=d) for sc, d in zip(scans, dentro)]
+        return dict(camadas=camadas, sugeridas=escolher_scans(scans))
+
     @app.get("/api/nuvem/amostra")
-    def nuvem_amostra(n: int = LIMITE_AMOSTRA, modo: str = "altura"):
+    def nuvem_amostra(n: int = LIMITE_AMOSTRA, modo: str = "altura", recorte: int = 0):
         s = sessao()
         if modo not in MODOS:
             raise ErroApi(400, f"Modo desconhecido: {modo}. Use: {', '.join(MODOS)}.")
-        if modo in ("rgb", "intensidade"):
-            raise ErroApi(400, f"O modo \"{modo}\" ainda nao esta disponivel: a nuvem reduzida guarda so x, y e z.")
         n = max(1, min(int(n), LIMITE_AMOSTRA))
-        xyz = s.disp
+        zlim = (float(s.raw[:, 2].min()), float(s.raw[:, 2].max()))
+        if recorte:  # so os pontos dentro do recorte, sorteados como a tela se passarem de n
+            dentro = np.flatnonzero(s.mask(s.raw))
+            idx = dentro[s._indices_tela(len(dentro), n)]
+            return _empacota(s, s.raw[idx], _valores(s, s.raw[idx], modo, zlim, idx), modo, len(dentro), n, so_recorte=True)
+        xyz, idx = s.disp, s.disp_idx if modo in ("rgb", "intensidade") else None  # idx so serve a cor e a intensidade
         if len(xyz) > n:
-            xyz = xyz[_escolhe(len(xyz), n)]
-        zmin, zmax = float(s.raw[:, 2].min()), float(s.raw[:, 2].max())
-        return _empacota(s, xyz, _valores(s, xyz, modo, (zmin, zmax)), modo, len(s.raw), n)
+            sel = _escolhe(len(xyz), n)
+            xyz, idx = xyz[sel], (idx[sel] if idx is not None else None)
+        return _empacota(s, xyz, _valores(s, xyz, modo, zlim, idx), modo, len(s.raw), n)
 
     @app.get("/api/nuvem/regiao")
-    def nuvem_regiao(x0: float, y0: float, x1: float, y1: float, n: int = LIMITE_AMOSTRA, modo: str = "altura"):
+    def nuvem_regiao(x0: float, y0: float, x1: float, y1: float, n: int = LIMITE_AMOSTRA, modo: str = "altura", recorte: int = 0):
         s = sessao()
-        if modo not in ("altura", "altura_norm", "arvore", "classe"):
+        if modo not in MODOS:
             raise ErroApi(400, f"Modo nao disponivel para regiao: {modo}.")
         n = max(1, min(int(n), LIMITE_AMOSTRA))
         xa, xb, ya, yb = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
         m = (s.raw[:, 0] >= xa) & (s.raw[:, 0] <= xb) & (s.raw[:, 1] >= ya) & (s.raw[:, 1] <= yb)
-        xyz = s.raw[m]
-        if len(xyz) > n:
-            xyz = xyz[_escolhe(len(xyz), n)]
-        return _empacota(s, xyz, _valores(s, xyz, modo, (float(s.raw[:, 2].min()), float(s.raw[:, 2].max()))), modo, int(m.sum()), n)
+        if recorte:  # tela mostrando so o recorte: o detalhe tambem so traz pontos de dentro dele (retangulo visivel E recorte)
+            cand = np.flatnonzero(m)
+            m = np.zeros(len(s.raw), bool)
+            m[cand[s.mask(s.raw[cand])]] = True
+        idx = np.flatnonzero(m)
+        total = len(idx)
+        if total > n:
+            idx = idx[_escolhe(total, n)]
+        xyz = s.raw[idx]
+        return _empacota(s, xyz, _valores(s, xyz, modo, (float(s.raw[:, 2].min()), float(s.raw[:, 2].max())), idx), modo, total, n,
+                         so_recorte=bool(recorte))
 
     # ---- recorte
+    @app.post("/api/registro", status_code=204)
+    def registro(dados: RegistroIn):
+        """Tempos medidos no navegador (ex.: amostra_na_tela) vao para o log.txt do projeto."""
+        log.info("cliente evento=%s s=%.2f", dados.evento, dados.segundos)
+        return Response(status_code=204)
+
     @app.post("/api/recorte")
     def recorte(d: RecorteIn, request: Request):
         estado.exige_livre()
@@ -439,6 +499,26 @@ def criar_app(projetos=None, nuvem_inicial=None):
             return descreve_recorte(s)
         finally:
             s.crop = anterior  # so propoe: quem aplica e o POST /api/recorte
+
+    @app.post("/api/recorte/salvar", status_code=202)
+    def recorte_salvar(_: Optional[dict] = Body(None)):
+        """Grava o recorte aplicado em <pasta>/exportacao/<projeto>_recorte.laz, relendo o arquivo original (resolucao total)."""
+        estado.exige_livre()
+        p = estado.exige_projeto()
+        s = p.sessao
+        if not p.nuvem or not Path(p.nuvem).exists():
+            raise ErroApi(404, f"Arquivo da nuvem nao encontrado: {p.nuvem}. O recorte e salvo a partir do arquivo original.")
+        poligono, origem = s.corners().copy(), s.origin.copy()
+        camadas = (s.info_leitura or {}).get("camadas")
+        destino = p.pasta / "exportacao" / f"{nome_seguro(Path(p.nuvem).stem)}_recorte.laz"
+
+        def trabalho(progresso):
+            progresso(0.0, "Salvando o recorte")
+            res = salvar_recorte_laz(Path(p.nuvem), destino, poligono, origem, camadas, progresso)
+            p.registrar("salvar_recorte", n=res["n"], arquivo=destino.name)
+            return res
+
+        return dict(tarefa=estado.lancar("Salvar recorte", trabalho))
 
     # ---- solo e deteccao
     @app.post("/api/solo", status_code=202)
@@ -685,5 +765,32 @@ def criar_app(projetos=None, nuvem_inicial=None):
         return dict(pasta=str(base), projetos=lista)
 
     if WEB.exists():
-        app.mount("/", StaticFiles(directory=str(WEB), html=True), name="web")
+        class TelaSemCache(StaticFiles):
+            """Arquivos da tela: o navegador revalida sempre (ETag continua valendo), para uma atualização não misturar versões."""
+            async def get_response(self, path, scope):
+                resp = await super().get_response(path, scope)
+                resp.headers["Cache-Control"] = "no-cache"
+                return resp
+
+        # A tela fica sob /tela/<versao>/: o navegador nunca mistura modulos JS guardados de uma versao anterior com os desta
+        # (a 0.3 os servia sem Cache-Control, e o navegador os guarda por heuristica). Com a versao no caminho, uma versao nova
+        # e sempre um endereco novo.
+        app.mount(f"/tela/{VERSAO}", TelaSemCache(directory=str(WEB), html=True), name="web")
+
+        def _para_a_versao_atual(resto=""):
+            return RedirectResponse(f"/tela/{VERSAO}/{resto}", status_code=307, headers={"Cache-Control": "no-store"})
+
+        @app.get("/", include_in_schema=False)
+        def raiz():
+            return _para_a_versao_atual()
+
+        @app.get("/tela/{versao}", include_in_schema=False)
+        def tela_outra_versao_raiz(versao: str):
+            return _para_a_versao_atual()
+
+        @app.get("/tela/{versao}/{resto:path}", include_in_schema=False)
+        def tela_outra_versao(versao: str, resto: str, request: Request):
+            """Aba aberta de uma versao anterior (ou favorito antigo): vai para o mesmo arquivo da versao atual."""
+            consulta = f"?{request.url.query}" if request.url.query else ""
+            return _para_a_versao_atual(resto + consulta)
     return app

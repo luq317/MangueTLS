@@ -21,7 +21,8 @@ def main(argv=None):
     app = criar_app(a.projetos, nuvem)
     sock = escolher_porta(PORTA_PADRAO if a.porta is None else a.porta)
     porta = sock.getsockname()[1]
-    url = f"http://{HOST}:{porta}/"
+    from tls_mangue import __version__
+    url = f"http://{HOST}:{porta}/tela/{__version__}/"  # a tela mora sob a versao: nunca usa modulos guardados de outra versao
     server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=porta, log_level="warning"))
 
     def abre_navegador():

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 import numpy as np
@@ -59,9 +60,10 @@ def main(exe):
     proc = subprocess.Popen([exe, "--sem-navegador", "--porta", "0", "--projetos", os.path.join(pasta, "projetos")],
                             stdout=subprocess.PIPE, text=True)
     try:
-        linha = proc.stdout.readline()  # "MangueTLS em http://127.0.0.1:PORTA/ ..."
+        linha = proc.stdout.readline()  # "MangueTLS em http://127.0.0.1:PORTA/tela/VERSAO/ ..."
         print(linha.strip())
-        BASE = linha.split(" em ")[1].split()[0].rstrip("/")
+        url = urllib.parse.urlsplit(linha.split(" em ")[1].split()[0])  # o endereco impresso traz /tela/<versao>/: so esquema, host e porta valem
+        BASE = f"{url.scheme}://{url.netloc}"
         for _ in range(60):
             try:
                 pede("GET", "/api/inicio"); break
@@ -69,7 +71,9 @@ def main(exe):
                 time.sleep(1)
         else:
             raise SystemExit("o executavel nao subiu")
-        r = espera(pede("POST", "/api/projeto/abrir", {"nuvem": nuvem, "voxel": 0.02})["tarefa"])
+        # sintetica.xyz nao tem camadas: camadas vai explicito como null (o caminho com camadas do leitor empacotado
+        # e coberto por tests/test_leitor_cache.py::test_launcher_respeita_camadas)
+        r = espera(pede("POST", "/api/projeto/abrir", {"nuvem": nuvem, "voxel": 0.02, "camadas": None})["tarefa"])
         print("abrir:", r["n"], "pontos")
         r = espera(pede("POST", "/api/solo", {})["tarefa"]); print("solo: ok")
         r = espera(pede("POST", "/api/detectar", {})["tarefa"]); print("detectar:", r.get("n_arvores"), "fustes")

@@ -28,6 +28,21 @@ async function pede(metodo, caminho, corpo) {
   return leJson(resp);
 }
 
+// Tempo decorrido em texto curto: "12 s" ou "1 min 12 s".
+export function duracao(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+
+// "<mensagem> — 45% — 1 min 12 s", com o tempo contado no navegador a partir de t0.
+function textoProgresso(t, t0) {
+  const partes = [];
+  if (t.mensagem) partes.push(t.mensagem);
+  if (t.progresso != null) partes.push(`${Math.round(t.progresso * 100)}%`);
+  partes.push(duracao(Date.now() - t0));
+  return partes.join(" — ");
+}
+
 export const api = {
   get: (c) => pede("GET", c),
   post: (c, corpo) => pede("POST", c, corpo === undefined ? {} : corpo),
@@ -45,12 +60,17 @@ export const api = {
   arquivos: (pasta) => pede("GET", "/api/arquivos" + (pasta ? `?pasta=${encodeURIComponent(pasta)}` : "")),
   projetos: () => pede("GET", "/api/projetos"),
   escolherArquivo: (tipo, inicial) => pede("POST", "/api/escolher-arquivo", { tipo, inicial }),
+  camadas: (caminho) => pede("GET", `/api/nuvem/camadas?caminho=${encodeURIComponent(caminho)}`),
+  registro: (evento, segundos) => pede("POST", "/api/registro", { evento, segundos }),
+  salvarRecorte: () => pede("POST", "/api/recorte/salvar", {}),
   exportar: (corpo) => pede("POST", "/api/exportar", corpo || {}),
 
-  // Espera uma tarefa em segundo plano; chama onProgresso({progresso, mensagem}) e devolve o resultado.
-  async tarefa(tid, onProgresso) {
+  // Espera uma tarefa em segundo plano; chama onProgresso({progresso, mensagem, texto}) e devolve o resultado.
+  // texto = mensagem, porcentagem e tempo decorrido desde t0 (padrão: agora).
+  async tarefa(tid, onProgresso, t0 = Date.now()) {
     for (;;) {
       const t = await pede("GET", `/api/tarefa/${tid}`);
+      t.texto = textoProgresso(t, t0);
       if (onProgresso) onProgresso(t);
       if (t.estado === "concluida" || t.estado === "ok" || t.estado === "pronta") return t.resultado;
       if (t.estado === "erro" || t.estado === "falhou") {
@@ -62,7 +82,7 @@ export const api = {
     }
   },
 
-  // Nuvem em binario (ver mangue_app/FORMATO.md). Devolve {cab, xyz (Float32Array), valor (Uint8Array)}.
+  // Nuvem em binario (ver mangue_app/FORMATO.md). Devolve {cab, xyz (Float32Array)} e valor (Uint8Array) ou, no modo rgb, rgb (Uint8Array, n*3 intercalado).
   async binario(caminho, sinal) {
     let resp;
     try {
@@ -76,10 +96,12 @@ export const api = {
     const i = new Uint8Array(buf).indexOf(10);
     const cab = JSON.parse(new TextDecoder().decode(buf.slice(0, i)));
     const xyz = new Float32Array(buf.slice(i + 1, i + 1 + cab.n * 12));
-    const valor = new Uint8Array(buf.slice(i + 1 + cab.n * 12, i + 1 + cab.n * 13));
-    return { cab, xyz, valor };
+    const ini = i + 1 + cab.n * 12;
+    if (cab.campos.includes("r")) return { cab, xyz, rgb: new Uint8Array(buf.slice(ini, ini + cab.n * 3)) };
+    return { cab, xyz, valor: new Uint8Array(buf.slice(ini, ini + cab.n)) };
   },
-  amostra: (n, modo, sinal) => api.binario(`/api/nuvem/amostra?n=${n}&modo=${modo}`, sinal),
-  regiao: (x0, y0, x1, y1, n, modo, sinal) =>
-    api.binario(`/api/nuvem/regiao?x0=${x0}&y0=${y0}&x1=${x1}&y1=${y1}&n=${n}&modo=${modo}`, sinal),
+  amostra: (n, modo, sinal, soRecorte = false) =>
+    api.binario(`/api/nuvem/amostra?n=${n}&modo=${modo}${soRecorte ? "&recorte=1" : ""}`, sinal),
+  regiao: (x0, y0, x1, y1, n, modo, sinal, soRecorte = false) =>
+    api.binario(`/api/nuvem/regiao?x0=${x0}&y0=${y0}&x1=${x1}&y1=${y1}&n=${n}&modo=${modo}${soRecorte ? "&recorte=1" : ""}`, sinal),
 };

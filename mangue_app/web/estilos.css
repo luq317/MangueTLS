@@ -30,7 +30,7 @@ button { font: inherit; }
 #barra-vista .grupo { display: flex; align-items: center; gap: 6px; }
 #barra-vista .rotulo { color: var(--suave); font-size: 12px; }
 #barra-vista button.ativo { background: var(--acento); color: #08140e; border-color: var(--acento); }
-#barra-vista button.indisp { opacity: .45; }
+#barra-vista button:disabled { opacity: .45; cursor: not-allowed; }
 #barra-vista input[type=range] { width: 90px; }
 #clip-txt { min-width: 70px; font-size: 12px; color: var(--suave); }
 #vista-info { position: absolute; left: 10px; top: 8px; color: var(--suave); font-size: 12px; pointer-events: none; text-shadow: 0 0 3px #000; }
@@ -57,3 +57,7 @@ button { font: inherit; }
 .caminho { word-break: break-all; }
 #marca { display: flex; align-items: center; gap: 7px; }
 #marca img { border-radius: 5px; }
+#painel .camadas { list-style: none; padding: 0; margin: 6px 0 0; }
+#painel .camadas li { padding: 5px 0; border-bottom: 1px solid var(--borda); font-size: 13px; }
+#painel .camadas label { display: flex; gap: 8px; align-items: baseline; margin: 0; cursor: pointer; }
+#painel .camadas small { color: var(--suave); }

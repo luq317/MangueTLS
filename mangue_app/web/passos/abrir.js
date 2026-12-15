@@ -1,4 +1,5 @@
 // Passo 1: escolher a nuvem num seletor de arquivos (ou digitar o caminho), ou reabrir um projeto recente, e carregar a vista 3D.
+import { duracao } from "../api.js";
 const tamanho = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(0) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB");
 
 export async function monta(ctx) {
@@ -24,6 +25,7 @@ export async function monta(ctx) {
       <div class="cam"><button id="ab-sobe" title="Pasta acima">↑</button><span id="ab-pasta"></span></div>
       <ul id="ab-lista"></ul>
     </div></details>
+    <div id="ab-camadas" hidden></div>
     <progress id="ab-prog" max="1" value="0" hidden></progress>
     <div id="ab-msg" class="nota"></div>
     <div id="ab-res" class="nota"></div>`;
@@ -77,33 +79,107 @@ export async function monta(ctx) {
       li.firstChild.textContent = p.nome;
       li.lastChild.textContent = `${p.n_arvores} árvores, ${p.modificado}`;
       li.title = p.nuvem || p.pasta;
-      li.addEventListener("click", () => abre({ pasta: p.pasta }));
+      li.addEventListener("click", () => abre({ pasta: p.pasta }, { nuvem: p.nuvem, voxel: p.voxel }));
       ul.appendChild(li);
     });
   }).catch(() => {});
 
-  function mostraResultado(r) {
-    q("#ab-res").innerHTML =
+  function mostraResultado(r, ms) {
+    const res = q("#ab-res");
+    res.innerHTML =
       `Projeto aberto: <b>${(r.n || 0).toLocaleString("pt-BR")}</b> pontos` +
+      (ms != null ? ` em <b>${duracao(ms)}</b>` : "") +
       (r.reaberto ? " (restaurado do cache, com recorte e árvores)." : ".") +
+      (r.pasta ? `<br><small>Pasta do projeto (com o <code>log.txt</code>): <span id="ab-pasta-proj"></span></small>` : "") +
       ` <br><button id="ab-seguir" class="principal">Ir para o passo 2: Recortar</button>`;
+    if (r.pasta) q("#ab-pasta-proj").textContent = r.pasta;
     q("#ab-seguir").addEventListener("click", () => ctx.vaiPara("recorte"));
+    const ultima = estado.ultimaAbertura;
+    for (const texto of [r.aviso_cor, r.aviso_camadas, r.aviso_correcoes]) {
+      if (!texto) continue;
+      const caixa = document.createElement("div");
+      caixa.className = "aviso-caixa";
+      const t = document.createElement("div");
+      t.textContent = texto;
+      caixa.appendChild(t);
+      if (texto === r.aviso_cor && ultima && ultima.nuvem) {
+        const b = document.createElement("button");
+        b.textContent = "Reler o arquivo";
+        b.addEventListener("click", () => abre({ nuvem: ultima.nuvem, pasta: r.pasta, voxel: ultima.voxel, camadas: ultima.camadas, reler: true }));
+        caixa.appendChild(b);
+      }
+      res.appendChild(caixa);
+    }
   }
 
-  async function abre(corpo) {
+  // Lista as camadas de um E57 com duas ou mais; devolve false se abriu direto (uma camada, outro formato).
+  async function escolheCamadas(caminho) {
+    const area = q("#ab-camadas");
+    area.hidden = true; area.innerHTML = "";
+    if (!/\.e57$/i.test(caminho)) return false;
+    let r;
+    try { r = await api.camadas(caminho); } catch (e) { return false; }  // sem a lista, o arquivo abre com a escolha automática
+    if (r.camadas.length < 2) return false;
+    area.hidden = false;
+    const tit = document.createElement("label");
+    tit.textContent = `Este arquivo tem ${r.camadas.length} camadas. Marque as que quer abrir:`;
+    const ul = document.createElement("ul");
+    ul.className = "camadas";
+    const abrirMarcadas = document.createElement("button");
+    abrirMarcadas.className = "principal";
+    abrirMarcadas.textContent = "Abrir as camadas marcadas";
+    const caixas = r.camadas.map((c) => {
+      const li = document.createElement("li");
+      const lb = document.createElement("label");
+      const cx = document.createElement("input");
+      cx.type = "checkbox";
+      cx.checked = r.sugeridas.includes(c.i);
+      cx.addEventListener("change", () => { abrirMarcadas.disabled = !caixas.some((k) => k.checked); });
+      const nome = document.createElement("span");
+      nome.textContent = c.nome;
+      const det = document.createElement("small");
+      det.textContent = `${c.n.toLocaleString("pt-BR")} pontos` + (c.dentro_de != null ? ` (dentro de ${(r.camadas.find((x) => x.i === c.dentro_de) || {}).nome ?? c.dentro_de})` : "");
+      lb.append(cx, nome, det);
+      li.appendChild(lb);
+      ul.appendChild(li);
+      cx.dataset.i = c.i;
+      return cx;
+    });
+    abrirMarcadas.disabled = !caixas.some((k) => k.checked);
+    abrirMarcadas.addEventListener("click", () => {
+      const camadas = caixas.filter((k) => k.checked).map((k) => Number(k.dataset.i));
+      area.hidden = true;
+      abre({ nuvem: caminho, voxel: parseFloat(q("#ab-voxel").value) || 0.02, camadas });
+    });
+    area.append(tit, ul, abrirMarcadas);
+    return true;
+  }
+
+  async function abreNuvem(caminho) {
+    if (await escolheCamadas(caminho)) return;
+    abre({ nuvem: caminho, voxel: parseFloat(q("#ab-voxel").value) || 0.02 });
+  }
+
+  async function abre(corpo, origem = {}) {
+    const t0 = Date.now();
+    estado.ultimaAbertura = { nuvem: corpo.nuvem || origem.nuvem, voxel: corpo.voxel || origem.voxel || parseFloat(q("#ab-voxel").value) || 0.02, camadas: corpo.camadas };
     btn.disabled = true; procurar.disabled = true; prog.hidden = false; prog.value = 0; msg.textContent = "Iniciando…";
     q("#ab-res").innerHTML = "";
     try {
       const { tarefa } = await api.abrir(corpo);
-      const res = await api.tarefa(tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.mensagem || ""; });
+      const res = await api.tarefa(tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.texto; }, t0);
       estado.projeto = res;
       estado.recorte = res.recorte || null;
       estado.solo = false; estado.resultadoSolo = null;
       window.dispatchEvent(new CustomEvent("mangue:projeto", { detail: res }));
       msg.textContent = "Carregando a nuvem na tela…";
-      if (cena) await cena.carregaAmostra();
+      if (cena) {
+        await cena.carregaAmostra();
+        // Tempo do clique até a primeira amostra na tela; se falhar, só o console sabe.
+        api.registro("amostra_na_tela", (Date.now() - t0) / 1000).catch((e) => console.warn("registro amostra_na_tela:", e.message));
+      }
       msg.textContent = "";
-      mostraResultado(res);
+      mostraResultado(res, Date.now() - t0);
       avisa("Nuvem aberta.", "ok");
     } catch (e) {
       msg.textContent = "";
@@ -121,7 +197,7 @@ export async function monta(ctx) {
       msg.textContent = "";
       if (!r.caminho) return;  // cancelou
       campo.value = r.caminho;
-      await abre({ nuvem: r.caminho, voxel: parseFloat(q("#ab-voxel").value) || 0.02 });
+      await abreNuvem(r.caminho);
     } catch (e) { msg.textContent = ""; avisa(e.message, "erro"); }
     finally { procurar.disabled = false; }
   });
@@ -129,6 +205,6 @@ export async function monta(ctx) {
   btn.addEventListener("click", () => {
     const caminho = campo.value.trim().replace(/^["']|["']$/g, "");
     if (!caminho) { avisa("Escolha um arquivo na lista ou digite o caminho da nuvem.", "aviso"); return; }
-    abre({ nuvem: caminho, voxel: parseFloat(q("#ab-voxel").value) || 0.02 });
+    abreNuvem(caminho);
   });
 }

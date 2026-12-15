@@ -59,7 +59,10 @@ No alto da tela ficam os **seis passos**. Faça-os na ordem. O painel da esquerd
    - Se a janela não aparecer, ela pode ter aberto **atrás do navegador**. Procure-a na barra de tarefas (Windows) ou no Dock (Mac).
    - Também dá para colar o caminho completo do arquivo no campo de texto e clicar em **Abrir este caminho**.
 2. O **tamanho do voxel** (padrão 0,02 m) reduz a nuvem para caber na memória. Voxel menor guarda mais detalhe e usa mais memória. Em computador com 8 GB de memória, não use menos que 0,02.
-3. Espere a barra de progresso. Uma nuvem E57 de 500 MB leva de segundos a poucos minutos. Na segunda vez que abrir a mesma nuvem, o programa usa o que já calculou e abre rápido.
+3. Espere a barra de progresso. Ela mostra a etapa em que o programa está e o tempo que já passou. Na segunda vez que abrir a mesma nuvem, o programa usa o que já calculou e abre rápido. Os arquivos E57 e LAS/LAZ são lidos em blocos, o que é mais rápido e usa menos memória.
+4. Se o E57 tem **várias camadas** (scans), o programa lista as camadas e você marca as que quer abrir. Clique em **Abrir as camadas marcadas**. A escolha fica guardada no cache do projeto. Se marcar camadas que se sobrepõem, o programa avisa que pontos repetidos são juntados.
+5. A cor e a intensidade do arquivo são guardadas. Se o projeto foi aberto por uma versão antiga do programa, aparece um aviso e o botão **Reler o arquivo** lê o arquivo de novo para trazer a cor.
+6. O programa grava um arquivo `log.txt` na pasta do projeto, com o tempo de cada etapa. Se a abertura ficar lenta, esse arquivo ajuda a achar o motivo (veja a [lista de teste no Windows](TESTE_WINDOWS.md)).
 
 ![Caminho da nuvem](img/manual/02_escolher_nuvem.jpg)
 
@@ -69,16 +72,20 @@ Quando a nuvem abre, ela aparece na vista 3D e o painel mostra quantos pontos fo
 
 ## 4. Passo 2: recortar a parcela
 
-Tudo o que ficar fora do recorte é ignorado nos passos seguintes. Clique em **De cima** na barra da vista 3D para ver a parcela de cima. Há quatro formas de marcar a parcela:
+Tudo o que ficar fora do recorte é ignorado nos passos seguintes. A vista 3D fica de cima para você marcar a parcela. Há quatro formas de marcar:
 
-- **Sugerir área**: informe a área (por exemplo, 225 m² para 15 m × 15 m) e o programa propõe um quadrado no centro da nuvem;
-- **Desenhar retângulo**: clique em dois cantos do mesmo lado e depois num ponto do lado oposto;
+- **Desenhar retângulo**: clique no botão, aperte o mouse num canto da parcela e arraste até o canto oposto. Enquanto você desenha, a câmera fica travada;
 - **Desenhar polígono**: clique em cada vértice, em ordem, e depois em **Fechar polígono**;
+- **Sugerir área**: informe a área (por exemplo, 225 m² para 15 m × 15 m) e o programa propõe um quadrado no centro da nuvem;
 - **Importar cantos de um CSV**, com colunas `x` e `y`.
 
-Em **Ajustar o retângulo por números** você corrige centro, largura, altura e ângulo.
+Aperte **Esc** para cancelar um desenho. Para corrigir o retângulo, arraste os **quadradinhos brancos** dos cantos. Também dá para digitar os quatro cantos em **Cantos (x, y)** e usar **Ajustar o retângulo por números** (centro, largura, altura e ângulo).
 
-O contorno proposto aparece em laranja. Confira e clique em **Aplicar recorte**. O painel mostra a área e quantos pontos ficaram dentro. **Desfazer** volta ao recorte anterior.
+O contorno proposto aparece na vista. **Nada vale até você clicar em Aplicar recorte.** O painel mostra a área e quantos pontos ficaram dentro. **Desfazer** volta ao recorte anterior.
+
+Depois de aplicar, a vista passa a mostrar só o recorte, de cima, como um mapa. Uma faixa avisa `Mostrando só o recorte: N pontos.`. Clique em **Mostrar tudo** para ver a nuvem inteira de novo. Como o recorte mudou, o programa lembra de rodar o passo 3 (solo) outra vez.
+
+**Salvar recorte como arquivo (LAZ):** depois de aplicar, este botão grava o recorte num arquivo LAZ. O programa lê de novo o arquivo original, na resolução total, com cor e intensidade, e grava `<pasta do projeto>/exportacao/<nome da nuvem>_recorte.laz`. Ao terminar, a tela mostra o caminho, o número de pontos e um link para baixar. Se as camadas do E57 se sobrepõem, o programa avisa que o arquivo pode ter pontos repetidos.
 
 ![Recorte sugerido](img/manual/04_recorte_sugerido.jpg)
 
@@ -163,7 +170,7 @@ Clique em **Gerar relatório e arquivos**. Os links abrem cada arquivo:
 ## 9. A vista 3D
 
 - **Girar**: arraste com o botão esquerdo. **Mover**: arraste com o botão direito. **Zoom**: roda do mouse.
-- **Cor por**: altura, altura acima do solo (depois do passo 3), árvore (depois do passo 5) ou classe. *Cor real* e *Intensidade* ainda não estão disponíveis.
+- **Cor por**: altura, altura acima do solo (depois do passo 3), árvore (depois do passo 5) ou classe. *Cor real* e *Intensidade* usam as cores e a intensidade gravadas no arquivo. Se o arquivo não tem uma delas, o botão fica desligado, com uma nota.
 - **Faixa de altura**: os dois controles escondem os pontos abaixo e acima da faixa, para ver os troncos sem a copa. **Tudo** volta a mostrar tudo.
 - **Ponto**: tamanho dos pontos. **De cima**: vista de cima. **Enquadrar**: centraliza a nuvem.
 

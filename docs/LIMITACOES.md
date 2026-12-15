@@ -32,7 +32,7 @@ O que esses números significam na prática:
 ## O que ainda não existe
 
 - **Passo 4 (classes)**: a separação de solo, folhas, troncos e raízes está em construção. Na nuvem exportada, a classe fica 0.
-- **Espécie e condição (viva ou morta)** são marcadas à mão. A cor e a intensidade do E57 ainda não são usadas (os botões *Cor real* e *Intensidade* ficam desligados).
+- **Espécie e condição (viva ou morta)** são marcadas à mão. A cor e a intensidade do arquivo aparecem na vista (*Cor real* e *Intensidade*), mas não entram em nenhum cálculo. Se o arquivo não tem cor ou intensidade, o botão fica desligado.
 - **Volume de raízes e pneumatóforos**: não é calculado.
 - **Árvores com vários troncos**: cada tronco conta como uma árvore. O DAP médio da parcela usa o fuste de área basal média.
 - **Mac com processador Intel e Linux**: não há instalador. Use o [código-fonte](DESENVOLVIMENTO.md).
@@ -40,9 +40,10 @@ O que esses números significam na prática:
 
 ## Nuvens grandes
 
-- Arquivos E57 são lidos em blocos, sem carregar tudo na memória (3,5 GB em cerca de 15 s e menos de 1 GB de memória nos testes). Quando o arquivo repete a mesma nuvem em vários scans, como nas exportações do CloudCompare, só o scan principal é lido.
+- Arquivos E57 e LAS/LAZ são lidos em blocos, sem carregar tudo na memória (E57 de 3,5 GB em cerca de 15 s e menos de 1 GB de memória nos testes; um LAS de 1 GB passou de 3,6 GB para 1,3 GB de pico de memória num Mac). Quando o arquivo repete a mesma nuvem em vários scans, como nas exportações do CloudCompare, o programa lista as camadas e você escolhe quais abrir. Camadas que se sobrepõem podem repetir pontos.
 - Formatos E57 menos comuns caem num leitor que carrega tudo na memória. Se faltar memória, use voxel maior.
 - A vista 3D mostra no máximo 3 milhões de pontos. Os cálculos usam a nuvem inteira.
+- O recorte salvo (*Salvar recorte como arquivo (LAZ)*) é um arquivo LAZ, na resolução original, com cor e intensidade. Projetos abertos por uma versão antiga não têm cor até você usar *Reler o arquivo*.
 
 ## Dados
 

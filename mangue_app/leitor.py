@@ -41,8 +41,12 @@ def ler(src, dst, thin, camadas=None):
     _diz("PROGRESSO", 1.0, "Lendo: concluido")
 
 
-if __name__ == "__main__":
-    args = sys.argv[1:]
+def main(argv):
+    """Interpreta os argumentos (ENTRADA SAIDA VOXEL [--camadas 0,3]) e le. Devolve o codigo de saida (0 ok, 2 erro do usuario).
+    O executavel empacotado (packaging/launcher.py) chama esta funcao, entao o comportamento e o mesmo nos dois caminhos."""
+    if hasattr(sys.stdout, "reconfigure"):  # app congelado pode ignorar PYTHONIOENCODING
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = list(argv)
     camadas = None
     if "--camadas" in args:
         k = args.index("--camadas")
@@ -54,4 +58,9 @@ if __name__ == "__main__":
         import traceback
         traceback.print_exc()
         _diz(str(e))
-        sys.exit(2)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

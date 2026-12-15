@@ -148,7 +148,7 @@ class _Decoder:
             self.w = np.dtype(self.dt).itemsize * 8
         elif t in ("Integer", "ScaledInteger"):
             mn, mx = int(campo["minimo"]), int(campo["maximo"])
-            self.w = max(1, math.ceil(math.log2(mx - mn + 1))) if mx > mn else 0
+            self.w = max(1, (mx - mn).bit_length()) if mx > mn else 0
             self.mn = mn
             if escalar and t == "ScaledInteger":
                 self.esc = float(campo["escala"] or 1); self.off = float(campo["deslocamento"] or 0)
@@ -305,6 +305,8 @@ def _ler_scan_local(path, scan, bloco, atributos=False):
             for j in ativos:                                    # os outros fluxos sao ignorados (so o tamanho importa)
                 k, dec, saida = fluxos[j]
                 v = dec(corpo[ini[k]:ini[k] + tam[k]])
+                if tot[j] + len(v) > scan["n"]:      # bits de enchimento do ultimo byte (fluxos de poucos bits) viram valores a mais
+                    v = v[:max(scan["n"] - tot[j], 0)]
                 if len(v):
                     pend[j].append(v if saida is None else saida(v)); tot[j] += len(v)
             n = min(tot[j] for j in ativos) - emitidos

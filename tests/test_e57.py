@@ -222,3 +222,20 @@ def test_grade_independe_da_ordem_dos_scans(tmp_path, sem_pacote_e57):
     v = lambda X: set(map(tuple, np.floor((X - mn) / 0.5 + 1e-6).astype(int)))
     assert v(X1) == v(X2)
     assert len(X1) == len(X2)
+
+
+def test_decoder_largura_pelo_bit_length_sem_erro_de_float():
+    """2**60 valores: log2(2**60 + 1) arredonda para 60 em float64 e perderia um bit; bit_length e exato."""
+    from tls_mangue.e57_stream import _Decoder
+    d = _Decoder(dict(nome="x", tipo="Integer", precisao=None, minimo="0", maximo=str(2 ** 60), escala=None, deslocamento=None))
+    assert d.w == 61
+
+
+def test_fluxo_de_poucos_bits_nao_passa_de_n_pontos(tmp_path):
+    """Com 2 bits por coordenada o ultimo byte do fluxo traz bits de enchimento que valem como valores extras: o leitor corta em scan['n']."""
+    f = tmp_path / "p.e57"
+    xyz = np.array([[0.0, 0.0, 0.0], [0.001, 0.002, 0.003], [0.003, 0.001, 0.0]])
+    escreve_e57(f, [dict(nome="a", xyz=xyz)], extras=("estado2bits",), coord_bits=2)
+    sc = listar_scans(str(f))[0]
+    total = sum(len(B) for B, _ in ler_scan(str(f), sc, atributos=False))
+    assert total == 3

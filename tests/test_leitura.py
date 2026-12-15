@@ -210,3 +210,14 @@ def test_queda_para_pacote_em_qualquer_falha_dos_blocos(tmp_path, monkeypatch, c
         n = ler_nuvem(f, .02)
     assert n.info["leitor"] == "e57_pacote" and len(n.local)
     assert "leitor lento (pacote e57): RuntimeError: xml estranho" in caplog.text
+
+
+def test_falta_de_memoria_nao_cai_no_leitor_lento(tmp_path, monkeypatch):
+    f = _dois_scans(tmp_path)
+
+    def sem_memoria(*a, **k):
+        raise MemoryError()
+    monkeypatch.setattr(e57_stream, "ler_scan", sem_memoria)
+    monkeypatch.setattr("tls_mangue.leitura._ler_e57_pacote", lambda *a, **k: pytest.fail("nao deve cair no leitor de memoria cheia"))
+    with pytest.raises(MemoryError):
+        ler_nuvem(f, .02)

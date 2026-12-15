@@ -129,6 +129,8 @@ def ler_nuvem(path, thin, camadas=None, progresso=None, _bloco=5_000_000):
     if ext == ".e57":
         try:  # como read_cloud: qualquer falha do leitor em blocos cai no pacote e57 (arquivos que abrem hoje continuam abrindo)
             scans = e57_stream.listar_scans(str(p))
+        except MemoryError:
+            raise  # o leitor de memoria cheia so pioraria
         except Exception as e:
             return _ler_e57_pacote(p, thin, camadas, f"{type(e).__name__}: {e}")
         if camadas is not None:
@@ -136,6 +138,8 @@ def ler_nuvem(path, thin, camadas=None, progresso=None, _bloco=5_000_000):
         try:
             sel = e57_stream.escolher_scans(scans) if camadas is None else list(camadas)
             return _ler_e57_blocos(p, thin, scans, sel, progresso)
+        except MemoryError:
+            raise
         except Exception as e:
             return _ler_e57_pacote(p, thin, camadas, f"{type(e).__name__}: {e}")
     if ext in (".las", ".laz"):

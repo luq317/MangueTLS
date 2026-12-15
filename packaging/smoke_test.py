@@ -69,7 +69,9 @@ def main(exe):
                 time.sleep(1)
         else:
             raise SystemExit("o executavel nao subiu")
-        r = espera(pede("POST", "/api/projeto/abrir", {"nuvem": nuvem, "voxel": 0.02})["tarefa"])
+        # sintetica.xyz nao tem camadas: camadas vai explicito como null (o caminho com camadas do leitor empacotado
+        # e coberto por tests/test_leitor_cache.py::test_launcher_respeita_camadas)
+        r = espera(pede("POST", "/api/projeto/abrir", {"nuvem": nuvem, "voxel": 0.02, "camadas": None})["tarefa"])
         print("abrir:", r["n"], "pontos")
         r = espera(pede("POST", "/api/solo", {})["tarefa"]); print("solo: ok")
         r = espera(pede("POST", "/api/detectar", {})["tarefa"]); print("detectar:", r.get("n_arvores"), "fustes")

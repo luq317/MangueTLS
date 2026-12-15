@@ -208,3 +208,29 @@ def test_camada_inexistente_da_mensagem_clara(tmp_path, e57_aninhado):
     from mangue_app.sessao import ErroSessao
     with pytest.raises(ErroSessao, match="Camada inexistente no arquivo: 7"):
         Sessao().carregar(e57_aninhado, camadas=[7], cache=tmp_path / "x.npz")
+
+
+def _roda_launcher(args, tmp_path):
+    """Roda packaging/launcher.py como o executavel empacotado faz: `-m mangue_app.leitor ...` (aqui o python do venv no lugar do .exe)."""
+    import os
+    from pathlib import Path
+    raiz = Path(__file__).resolve().parent.parent
+    env = dict(os.environ, PYTHONPATH=str(raiz), PYTHONIOENCODING="utf-8")
+    return subprocess.run([sys.executable, str(raiz / "packaging" / "launcher.py"), "-m", "mangue_app.leitor", *map(str, args)],
+                          cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def test_launcher_respeita_camadas(tmp_path, e57_aninhado):
+    import json
+    dst = tmp_path / "saida.npz"
+    r = _roda_launcher([e57_aninhado, dst, 0.02, "--camadas", "1"], tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    with np.load(dst) as z:
+        assert json.loads(str(z["info"]))["camadas"] == [1]
+        assert len(z["loc"]) == len(ler_nuvem(str(e57_aninhado), 0.02, camadas=[1]).local)
+
+
+def test_launcher_camada_inexistente_sai_com_2(tmp_path, e57_aninhado):
+    r = _roda_launcher([e57_aninhado, tmp_path / "saida.npz", 0.02, "--camadas", "9"], tmp_path)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "Camada inexistente" in r.stdout.strip().splitlines()[-1]

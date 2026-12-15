@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 import numpy as np
@@ -59,9 +60,10 @@ def main(exe):
     proc = subprocess.Popen([exe, "--sem-navegador", "--porta", "0", "--projetos", os.path.join(pasta, "projetos")],
                             stdout=subprocess.PIPE, text=True)
     try:
-        linha = proc.stdout.readline()  # "MangueTLS em http://127.0.0.1:PORTA/ ..."
+        linha = proc.stdout.readline()  # "MangueTLS em http://127.0.0.1:PORTA/tela/VERSAO/ ..."
         print(linha.strip())
-        BASE = linha.split(" em ")[1].split()[0].rstrip("/")
+        url = urllib.parse.urlsplit(linha.split(" em ")[1].split()[0])  # o endereco impresso traz /tela/<versao>/: so esquema, host e porta valem
+        BASE = f"{url.scheme}://{url.netloc}"
         for _ in range(60):
             try:
                 pede("GET", "/api/inicio"); break

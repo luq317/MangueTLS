@@ -394,12 +394,34 @@ def test_remedir_adicionar_desfazer(nuvem, tmp_path):
 
 
 def test_arquivos_da_tela_revalidam_sempre():
+    from tls_mangue import __version__
     cli = TestClient(criar_app())
-    for caminho in ("/", "/vista.js"):
+    for caminho in (f"/tela/{__version__}/", f"/tela/{__version__}/vista.js", f"/tela/{__version__}/vendor/three.module.js"):
         r = cli.get(caminho)
-        assert r.status_code == 200
+        assert r.status_code == 200, caminho
         assert r.headers["cache-control"] == "no-cache"
     assert "cache-control" not in cli.get("/api/inicio").headers
+
+
+def test_raiz_redireciona_para_a_tela_versionada_sem_guardar_no_cache():
+    from tls_mangue import __version__
+    cli = TestClient(criar_app())
+    r = cli.get("/", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == f"/tela/{__version__}/"
+    assert r.headers["cache-control"] == "no-store"
+    final = cli.get("/")  # segue o redirecionamento
+    assert final.status_code == 200 and "app.js" in final.text
+
+
+def test_tela_de_outra_versao_redireciona_para_a_atual():
+    from tls_mangue import __version__
+    cli = TestClient(criar_app())
+    for velho, destino in (("/tela/0.0.0/app.js", f"/tela/{__version__}/app.js"), ("/tela/0.3.0/", f"/tela/{__version__}/"),
+                           ("/tela/0.3.0", f"/tela/{__version__}/"), ("/tela/0.3.0/vendor/three.module.js", f"/tela/{__version__}/vendor/three.module.js")):
+        r = cli.get(velho, follow_redirects=False)
+        assert r.status_code in (302, 307) and r.headers["location"] == destino, velho
+        assert r.headers["cache-control"] == "no-store"
+    assert cli.get("/tela/0.0.0/app.js").status_code == 200  # segue ate o arquivo da versao atual
 
 
 def test_regiao_so_recorte_nao_vaza_pontos_de_fora(nuvem, tmp_path):
@@ -415,3 +437,16 @@ def test_regiao_so_recorte_nao_vaza_pontos_de_fora(nuvem, tmp_path):
     assert cab_r["total"] < cab_s["total"] and cab_r.get("so_recorte") is True
     assert xyz_r[:, 0].min() >= 3.0 - 1e-3 and xyz_r[:, 0].max() <= 7.0 + 1e-3
     assert xyz_r[:, 1].min() >= 3.0 - 1e-3 and xyz_r[:, 1].max() <= 7.0 + 1e-3
+
+
+def test_main_imprime_e_abre_a_tela_versionada():
+    from tls_mangue import __version__
+    env = dict(os.environ, PYTHONPATH=str(RAIZ), PYTHONUNBUFFERED="1")
+    proc = subprocess.Popen([sys.executable, "-m", "mangue_app", "--sem-navegador", "--porta", "0"],
+                            cwd=str(RAIZ), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        linha = proc.stdout.readline()
+        assert re.search(rf"http://127\.0\.0\.1:\d+/tela/{re.escape(__version__)}/", linha), linha
+    finally:
+        proc.terminate()
+        proc.wait(10)

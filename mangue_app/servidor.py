@@ -22,7 +22,7 @@ from urllib.parse import unquote
 import numpy as np
 from fastapi import Body, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -33,6 +33,7 @@ from .recorte_arquivo import salvar_recorte_laz
 from .sessao import ErroSessao, SPECIES, CONDS, MSG_ZERO_FUSTES
 from tls_mangue.e57_stream import listar_scans, escolher_scans, tem_cor, tem_intensidade
 from tls_mangue.leitura import dentro_de
+from tls_mangue import __version__ as VERSAO
 
 log = logging.getLogger("mangue_app")
 
@@ -771,5 +772,25 @@ def criar_app(projetos=None, nuvem_inicial=None):
                 resp.headers["Cache-Control"] = "no-cache"
                 return resp
 
-        app.mount("/", TelaSemCache(directory=str(WEB), html=True), name="web")
+        # A tela fica sob /tela/<versao>/: o navegador nunca mistura modulos JS guardados de uma versao anterior com os desta
+        # (a 0.3 os servia sem Cache-Control, e o navegador os guarda por heuristica). Com a versao no caminho, uma versao nova
+        # e sempre um endereco novo.
+        app.mount(f"/tela/{VERSAO}", TelaSemCache(directory=str(WEB), html=True), name="web")
+
+        def _para_a_versao_atual(resto=""):
+            return RedirectResponse(f"/tela/{VERSAO}/{resto}", status_code=307, headers={"Cache-Control": "no-store"})
+
+        @app.get("/", include_in_schema=False)
+        def raiz():
+            return _para_a_versao_atual()
+
+        @app.get("/tela/{versao}", include_in_schema=False)
+        def tela_outra_versao_raiz(versao: str):
+            return _para_a_versao_atual()
+
+        @app.get("/tela/{versao}/{resto:path}", include_in_schema=False)
+        def tela_outra_versao(versao: str, resto: str, request: Request):
+            """Aba aberta de uma versao anterior (ou favorito antigo): vai para o mesmo arquivo da versao atual."""
+            consulta = f"?{request.url.query}" if request.url.query else ""
+            return _para_a_versao_atual(resto + consulta)
     return app

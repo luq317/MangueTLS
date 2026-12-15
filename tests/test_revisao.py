@@ -456,3 +456,55 @@ def test_remedir_inclinado_50_duas_vezes():
     assert r1 is not None and abs(r1["dbh"] - 30.0) <= 1.5
     r2 = s.remedir(1, 1.3)
     assert r2 is not None and abs(r2["dbh"] - r1["dbh"]) <= 0.5
+
+
+# ---------------------------------------------------------------- varios fustes por arvore
+
+def test_fustes_tem_arvore_id_apos_detectar(cli):
+    a = arvores(cli)
+    assert all(isinstance(x["arvore_id"], int) and x["arvore_id"] >= 1 for x in a)
+    r = cli.get("/api/resumo").json()
+    assert r["n_fustes"] == len(a) and 1 <= r["n_arvores_ids"] <= len(a)
+    assert r["texto_arvores"] == f'{r["n_arvores_ids"]} árvores ({len(a)} fustes)'
+
+
+def test_juntar_e_separar_com_desfazer(cli):
+    a = arvores(cli)
+    por = {x["stem_id"]: x["arvore_id"] for x in a}
+    s1, s2, s3 = [x["stem_id"] for x in a[:3]]
+    menor = min(por[s1], por[s2])
+    r = cli.post("/api/juntar", json=dict(ids=[s1, s2]))
+    assert r.status_code == 200, r.text
+    novo = {x["stem_id"]: x["arvore_id"] for x in r.json()["arvores"]}
+    assert novo[s1] == novo[s2] == menor
+    assert cli.post("/api/desfazer").status_code == 200
+    assert {x["stem_id"]: x["arvore_id"] for x in arvores(cli)} == por
+    # separar: id novo = max+1
+    r = cli.post("/api/separar", json=dict(id=s3))
+    assert r.status_code == 200, r.text
+    novo = {x["stem_id"]: x["arvore_id"] for x in r.json()["arvores"]}
+    assert novo[s3] == max(por.values()) + 1
+    assert cli.post("/api/desfazer").status_code == 200
+    assert {x["stem_id"]: x["arvore_id"] for x in arvores(cli)} == por
+    assert [c["acao"] for c in correcoes(cli)["correcoes"]].count("juntar") == 0  # desfeito sai do historico
+
+
+def test_juntar_separar_erros(cli):
+    s1 = arvores(cli)[0]["stem_id"]
+    assert cli.post("/api/juntar", json=dict(ids=[s1])).status_code == 422
+    assert cli.post("/api/juntar", json=dict(ids=[s1, 999999])).status_code == 404
+    assert cli.post("/api/separar", json=dict(id=999999)).status_code == 404
+
+
+def test_restaurar_sem_arvore_id_recalcula(cli):
+    s = cli.app.state.estado.exige_projeto().sessao
+    est = s.estado()
+    for a in est["arvores"]:
+        a.pop("arvore_id", None)
+    s.restaurar(est)
+    assert all(isinstance(x.get("arvore_id"), int) for x in s.stems)
+    # arvore adicionada na mao (sem id) ganha id novo em vez de quebrar
+    s.stems[0]["arvore_id"] = None
+    t = s.tabela()
+    assert t["arvore_id"].notna().all()
+    assert len(s.tabela_arvores()) == t["arvore_id"].nunique()

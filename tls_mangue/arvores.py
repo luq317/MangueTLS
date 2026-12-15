@@ -27,7 +27,13 @@ def agrupar_fustes(stems_df, dist=0.5, z_base=None):
     tem `arvore_id` (corrigida pelo usuario), ele e respeitado."""
     d = stems_df
     if "arvore_id" in d.columns:
-        return d["arvore_id"].astype(int).rename("arvore_id")
+        a = pd.to_numeric(d["arvore_id"], errors="coerce")
+        falta = a.isna().to_numpy()
+        if falta.any():  # fuste sem id (adicionado ou restaurado): id novo, max+1 para cada
+            ini = int(a.max()) if (~falta).any() else 0
+            a = a.copy()
+            a[falta] = np.arange(ini + 1, ini + 1 + int(falta.sum()))
+        return a.astype(int).rename("arvore_id")
     n = len(d)
     if n == 0:
         return pd.Series([], dtype=int, name="arvore_id", index=d.index)

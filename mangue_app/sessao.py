@@ -9,6 +9,7 @@ from matplotlib.path import Path as MplPath
 
 from .registro import Cronometro, interpreta_linha
 from tls_mangue.config import Params
+from tls_mangue.arvores import agrupar_fustes, tabela_arvores
 from tls_mangue.io_clouds import read_cloud, thin_voxel
 from tls_mangue.preprocess import preprocess
 from tls_mangue.ground import build_dtm, normalize_height
@@ -516,6 +517,7 @@ class Sessao:
         for i, s in enumerate(keep, 1):
             s = dict(s); s["stem_id"] = i; s.update(sp="?", cond="?", deleted=False, origem="auto")
             self.stems.append(s)
+        self._garante_arvore_id()
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="detectar", n=len(self.stems)))
         return rep
 
@@ -600,7 +602,8 @@ class Sessao:
         s = dict(plot="", x=cx, y=cy, dbh_cm=200 * r, dbh_height_m=float(h), root_zone_top_m=float("nan"), height_m=float(height), height_occ_m=float(hocc),
                  basal_area_m2=math.pi * r ** 2, quality=0.7 if dbh_manual is None else 0.5, n_slices=1, n_slices_dbh=1, z_min=h, z_max=h, lean_deg=0.0,
                  circle_rmse_cm=100 * rmse if rmse == rmse else float("nan"), arc_deg=arc, radius_cv=float("nan"), flags="MANUAL", stem_id=sid,
-                 _bx=[cx], _by=[cy], _r=r, sp="?", cond="?", deleted=False, origem="manual")
+                 _bx=[cx], _by=[cy], _r=r, sp="?", cond="?", deleted=False, origem="manual",
+                 arvore_id=self._novo_arvore_id())
         self.stems.append(s)
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="adicionar", id=sid, x=round(cx, 2), y=round(cy, 2), dbh=round(200 * r, 2)))
         return s
@@ -627,6 +630,61 @@ class Sessao:
                     self.log.append(dict(acao=k, id=sid, de=s.get(k), para=v, lote=len(mudam)))
                     s[k] = v
         return len(mudam)
+
+    # ---------- varias fustes por arvore ----------
+    def _novo_arvore_id(self):
+        ids = [int(v) for v in (s.get("arvore_id") for s in self.stems) if v is not None and v == v]
+        return max(ids, default=0) + 1
+
+    def _garante_arvore_id(self):
+        """Todo fuste tem arvore_id. Se nenhum tem (deteccao nova ou projeto antigo), agrupa pela base (agrupar_fustes);
+        se so alguns nao tem (fuste adicionado), cada um ganha um id novo (max+1)."""
+        sem = [s for s in self.stems if s.get("arvore_id") is None or s.get("arvore_id") != s.get("arvore_id")]
+        if not sem:
+            return
+        if len(sem) == len(self.stems):
+            df = pd.DataFrame([{k: s.get(k) for k in ("x", "y", "_bx", "_by")} for s in self.stems])
+            for s, a in zip(self.stems, agrupar_fustes(df, self.p.multi_stem_dist, self.p.slice_min)):
+                s["arvore_id"] = int(a)
+            return
+        for s in sem:
+            s["arvore_id"] = self._novo_arvore_id()
+
+    def juntar(self, ids):
+        """Fustes de ids (stem_id) passam a ser da mesma arvore: todos recebem o menor arvore_id entre eles."""
+        ids = sorted(set(ids))
+        if len(ids) < 2:
+            raise ErroSessao("Escolha pelo menos dois troncos para juntar.", 422)
+        self._garante_arvore_id()
+        alvo = min(int(self.stems[i - 1]["arvore_id"]) for i in ids)
+        if all(self.stems[i - 1]["arvore_id"] == alvo for i in ids):
+            return
+        self._empilhar()
+        de = [int(self.stems[i - 1]["arvore_id"]) for i in ids]
+        for i in ids:
+            self.stems[i - 1]["arvore_id"] = alvo
+        self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="juntar", ids=ids, de=de, para=alvo))
+
+    def separar(self, sid):
+        """O fuste sid vira uma arvore so dele (arvore_id novo = max+1)."""
+        self._garante_arvore_id()
+        s = self.stems[sid - 1]
+        self._empilhar()
+        de = s["arvore_id"]
+        s["arvore_id"] = self._novo_arvore_id()
+        self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="separar", id=sid, de=de, para=s["arvore_id"]))
+
+    def tabela_arvores(self):
+        """Uma linha por arvore (fustes nao removidos), no formato da planilha de arvores."""
+        df = self.tabela()
+        df = df[~df.deleted.astype(bool)] if len(df) else df
+        return tabela_arvores(df, self.p.multi_stem_dist)
+
+    def contagem(self):
+        """(arvores, fustes) entre os nao removidos."""
+        df = self.tabela()
+        df = df[~df.deleted.astype(bool)] if len(df) else df
+        return int(df["arvore_id"].nunique()) if len(df) else 0, int(len(df))
 
     def proximo(self, x, y, tol=0.5):
         best, bd = None, tol
@@ -721,6 +779,7 @@ class Sessao:
                 if k in s:
                     s[k] = np.asarray(s[k], float)
             self.stems.append(s)
+        self._garante_arvore_id()  # projeto antigo (sem arvore_id): recalcula pelo agrupamento
         self.log = _Historico(self, d.get("correcoes", []))
         self.arvores_desatualizadas = bool(d.get("arvores_desatualizadas", False))
         self._desfazer = []
@@ -729,7 +788,8 @@ class Sessao:
 
     # ---------- 5. resumo e exportacao ----------
     def tabela(self):
-        cols = ["stem_id", "sp", "cond", "dbh_cm", "dbh_height_m", "height_m", "basal_area_m2", "quality", "flags", "origem", "deleted", "x", "y", "circle_rmse_cm", "arc_deg",
+        self._garante_arvore_id()
+        cols = ["stem_id", "arvore_id", "sp", "cond", "dbh_cm", "dbh_height_m", "height_m", "basal_area_m2", "quality", "flags", "origem", "deleted", "x", "y", "circle_rmse_cm", "arc_deg",
                 "lean_deg", "lean_az_deg", "axis_dx", "axis_dy", "axis_dz"]
         df = pd.DataFrame([{k: s.get(k) for k in cols} for s in self.stems], columns=cols)
         if len(df):

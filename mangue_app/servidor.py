@@ -196,6 +196,14 @@ class LoteIn(BaseModel):
     deleted: Optional[bool] = None
 
 
+class JuntarIn(BaseModel):
+    ids: List[int]
+
+
+class SepararIn(BaseModel):
+    id: int
+
+
 class NovaArvoreIn(BaseModel):
     x: float
     y: float
@@ -321,6 +329,10 @@ def criar_app(projetos=None, nuvem_inicial=None):
     def linha(s, sid):
         t = s.tabela_revisao()
         return limpa(t[t.stem_id == sid].iloc[0].to_dict())
+
+    def resumo_arvores(s):
+        na, nf = s.contagem()
+        return dict(n_arvores_ids=na, n_fustes=nf, texto_arvores=f"{na} árvores ({nf} fustes)")
 
     def prepara(request, s):
         """Cabecalhos das rotas que corrigem: X-Usuario (nome livre, opcional, em %-codificacao) vai em cada registro; X-Revisao (a
@@ -632,6 +644,34 @@ def criar_app(projetos=None, nuvem_inicial=None):
             estado.salva()
         return dict(medida=limpa(r), arvore=linha(s, sid))
 
+    @app.post("/api/juntar")
+    def arvore_juntar(d: JuntarIn, request: Request):
+        """Junta fustes em uma arvore so (todos recebem o menor arvore_id). Um passo de desfazer."""
+        estado.exige_livre()
+        s = sessao()
+        ids = sorted(set(d.ids))
+        if len(ids) < 2:
+            raise ErroApi(422, "Escolha pelo menos dois troncos para juntar.")
+        for i in ids:
+            arvore_ou_404(s, i)
+        with estado.trava:
+            prepara(request, s)
+            s.juntar(ids)
+            estado.salva()
+        return dict(arvores=limpa(s.tabela_revisao().to_dict(orient="records")), rev=s.rev, **resumo_arvores(s))
+
+    @app.post("/api/separar")
+    def arvore_separar(d: SepararIn, request: Request):
+        """Faz do fuste uma arvore propria (arvore_id novo = max+1). Um passo de desfazer."""
+        estado.exige_livre()
+        s = sessao()
+        arvore_ou_404(s, d.id)
+        with estado.trava:
+            prepara(request, s)
+            s.separar(d.id)
+            estado.salva()
+        return dict(arvores=limpa(s.tabela_revisao().to_dict(orient="records")), rev=s.rev, **resumo_arvores(s))
+
     @app.post("/api/desfazer")
     def desfazer(request: Request, _: Optional[dict] = Body(None)):
         estado.exige_livre()
@@ -647,7 +687,7 @@ def criar_app(projetos=None, nuvem_inicial=None):
     @app.get("/api/resumo")
     def resumo():
         s = sessao()
-        return limpa(dict(area_m2=s.area(), n_arvores=len(s.stems), **s.resumo()))
+        return limpa(dict(area_m2=s.area(), n_arvores=len(s.stems), **resumo_arvores(s), **s.resumo()))
 
     @app.post("/api/exportar", status_code=202)
     def exportar(d: ExportarIn = ExportarIn()):

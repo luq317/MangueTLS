@@ -208,3 +208,15 @@ def test_exportacao_serve_arquivos_so_da_pasta(projeto):
     # nada fora da pasta de exportacao
     for ruim in ("../parametros.json", "..%2Fparametros.json", "%2e%2e/correcoes.json", "nao_existe.pdf"):
         assert cli.get(f"/api/exportacao/{ruim}").status_code == 404, ruim
+
+
+def test_exportar_planilha_por_arvore(projeto):
+    cli, pasta, d = projeto
+    j = espera(cli, cli.post("/api/exportar", json={}))
+    assert j["estado"] == "concluida", j
+    exp = pasta / "exportacao"
+    fustes = pd.read_csv(exp / "arvores_corrigidas.csv")
+    arv = pd.read_csv(exp / "arvores_por_arvore.csv")
+    assert "arvore_id" in fustes.columns
+    assert list(arv.columns)[:9] == ["arvore_id", "x", "y", "n_fustes", "dbhs_cm", "dbh_eq_cm", "basal_area_m2", "height_m", "flags"]
+    assert len(arv) == fustes["arvore_id"].nunique() and arv["n_fustes"].sum() == len(fustes)

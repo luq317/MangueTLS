@@ -56,6 +56,8 @@ export const api = {
   detectar: () => pede("POST", "/api/detectar", {}),
   arvores: () => pede("GET", "/api/arvores"),
   resumo: () => pede("GET", "/api/resumo"),
+  juntar: (ids) => pede("POST", "/api/juntar", { ids }),
+  separar: (id) => pede("POST", "/api/separar", { id }),
   desfazer: () => pede("POST", "/api/desfazer", {}),
   arquivos: (pasta) => pede("GET", "/api/arquivos" + (pasta ? `?pasta=${encodeURIComponent(pasta)}` : "")),
   projetos: () => pede("GET", "/api/projetos"),

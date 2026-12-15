@@ -184,6 +184,7 @@ def exportar(sess, pasta, nome, planilha=None, aba=None, progresso=None, classe=
     tab = sess.tabela()
     tab = tab[~tab.deleted.astype(bool)].reset_index(drop=True)
     tab.to_csv(pasta / "arvores_corrigidas.csv", index=False, float_format="%.4f")
+    sess.tabela_arvores().to_csv(pasta / "arvores_por_arvore.csv", index=False, float_format="%.4f")  # uma linha por arvore (varios fustes)
     if comparacao:
         pd.DataFrame(comparacao)[["metrica", "campo", "app", "diferenca"]].to_csv(pasta / "comparacao_campo.csv", index=False, float_format="%.4f")
 
@@ -224,6 +225,6 @@ def exportar(sess, pasta, nome, planilha=None, aba=None, progresso=None, classe=
     progresso(1.0, "Pronto")
     return dict(pasta=str(pasta), n_arvores=len(ativas), area_m2=area, n_pontos_rotulados=n_rot, avisos=avisos,
                 comparacao=[dict(metrica=r["metrica"], campo=r["campo_txt"], app=r["app_txt"], diferenca=r["diferenca"]) for r in comparacao] if comparacao else None,
-                arquivos=dict(relatorio_pdf=str(pdf), relatorio_html=str(html_p), arvores_csv=str(pasta / "arvores_corrigidas.csv"),
+                arquivos=dict(relatorio_pdf=str(pdf), relatorio_html=str(html_p), arvores_csv=str(pasta / "arvores_corrigidas.csv"), arvores_por_arvore_csv=str(pasta / "arvores_por_arvore.csv"),
                               resumo_csv=str(pasta / "resumo_parcela.csv"), laz=str(laz), correcoes_json=str(pasta / "correcoes.json"),
                               **({"comparacao_csv": str(pasta / "comparacao_campo.csv")} if comparacao else {})))

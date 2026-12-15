@@ -17,6 +17,7 @@ const COLUNAS = [
 ];
 const PADRAO_ASC = new Set(["arc_deg", "stem_id", "sp", "cond"]);   // colunas em que o primeiro clique ordena do menor para o maior
 const LIM_ARCO = 180, LIM_ERRO = 1.5;
+const PALETA_ARVORE = [0xff9f1c, 0xffe14d, 0x7cfc00, 0xff5a5a, 0x4d8bff, 0xc77dff];   // contorno dos fustes de uma mesma árvore (vários fustes)
 const COR = { normal: 0xffffff, selec: 0xff2bd6, removida: 0x555555, raiz: 0x00e5ff, velha: 0xb39ddb };   // contrastam com a rampa de altura da nuvem
 
 const ESTILO = `
@@ -74,6 +75,9 @@ export async function monta(ctx) {
       <span id="arv-nsel" class="nota" style="margin:0"></span></div>
     <div class="arv-grupo"><span class="rot">Espécie</span>${ESPECIES.map((e) => `<button data-sp="${e}">${e}</button>`).join("")}</div>
     <div class="arv-grupo"><span class="rot">Condição</span>${CONDICOES.map(([v, n]) => `<button data-cond="${v}">${n}</button>`).join("")}</div>
+    <div class="arv-grupo"><span class="rot">Troncos</span>
+      <button id="arv-juntar" title="Junta os troncos selecionados (2 ou mais) em uma só árvore, com vários fustes">Juntar troncos</button>
+      <button id="arv-separar" title="Faz do tronco selecionado (1) uma árvore própria">Separar tronco</button></div>
     <div class="arv-grupo"><span class="rot">Remover</span><button id="arv-rem">Remover</button><button id="arv-rest">Restaurar</button></div>
     <div class="arv-grupo"><span class="rot">Altura (m)</span><input id="arv-h" type="number" min="0.1" max="10" step="0.1" value="1.3" title="Altura da medida do DAP">
       <button id="arv-remedir" title="Mede de novo o DAP da seleção nessa altura">Remedir DAP</button></div>
@@ -143,8 +147,9 @@ export async function monta(ctx) {
   function resumo() {
     const ativas = lista.filter((a) => !a.deleted);
     const ruins = ativas.filter((a) => (a.arc_deg != null && a.arc_deg < LIM_ARCO) || (a.circle_rmse_cm != null && a.circle_rmse_cm > LIM_ERRO) || a.raiz).length;
+    const nArv = new Set(ativas.map((a) => a.arvore_id)).size;
     q("#arv-resumo").innerHTML = lista.length
-      ? `${ativas.length} árvores (${lista.length - ativas.length} removidas). ${ruins} com algum indicador a conferir (arco, erro ou raiz); ordene a tabela clicando no título da coluna.`
+      ? `${nArv} árvores (${ativas.length} fustes; ${lista.length - ativas.length} removidos). ${ruins} com algum indicador a conferir (arco, erro ou raiz); ordene a tabela clicando no título da coluna.`
       : "Nenhuma árvore ainda. Clique em Detectar troncos.";
     q("#arv-nsel").textContent = sel.size ? `${sel.size} selecionada(s)` : "";
   }
@@ -212,10 +217,14 @@ export async function monta(ctx) {
     tira3d();
     const pos = [], cor = [];
     const seg = (a, b, c) => { pos.push(...a, ...b); cor.push(...c, ...c); };
+    const porArvore = new Map();
+    for (const a of lista) if (!a.deleted) porArvore.set(a.arvore_id, (porArvore.get(a.arvore_id) || 0) + 1);
     for (const a of lista) {
       const h = a.height_m != null ? Math.max(a.height_m, 1.5) : 3;
       const s = sel.has(a.stem_id);
       const c = new T.Color(a.deleted ? COR.removida : s ? COR.selec : desatualizadas ? COR.velha : a.raiz ? COR.raiz : COR.normal).toArray();
+      const multi = !a.deleted && !s && !desatualizadas && porArvore.get(a.arvore_id) > 1;   // fustes da mesma árvore: mesma cor de contorno
+      const cAnel = multi ? new T.Color(PALETA_ARVORE[(a.arvore_id || 0) % PALETA_ARVORE.length]).toArray() : c;
       const bs = base(a), ex = eixo(a);
       const hl = h / ex[2];   // comprimento ao longo do eixo para chegar à altura vertical h
       seg(bs, [bs[0] + hl * ex[0], bs[1] + hl * ex[1], bs[2] + hl * ex[2]], c);
@@ -229,7 +238,7 @@ export async function monta(ctx) {
       const w = new T.Vector3().crossVectors(ev, u);
       const pt = (ang) => [ctr[0] + r * (Math.cos(ang) * u.x + Math.sin(ang) * w.x), ctr[1] + r * (Math.cos(ang) * u.y + Math.sin(ang) * w.y), ctr[2] + r * (Math.cos(ang) * u.z + Math.sin(ang) * w.z)];
       for (let k = 0; k < 20; k++) {   // anel na altura da medida do DAP, no plano perpendicular ao eixo
-        seg(pt((k / 20) * 2 * Math.PI), pt(((k + 1) / 20) * 2 * Math.PI), c);
+        seg(pt((k / 20) * 2 * Math.PI), pt(((k + 1) / 20) * 2 * Math.PI), cAnel);
       }
     }
     grupo = new T.Group();
@@ -426,6 +435,14 @@ export async function monta(ctx) {
   }));
   q("#arv-rem").addEventListener("click", () => { if (exigeSel()) opera(() => pede("PATCH", "/api/arvores", { ids: ids(), deleted: true }), `${sel.size} árvore(s) removida(s). Dá para restaurar ou desfazer.`); });
   q("#arv-rest").addEventListener("click", () => { if (exigeSel()) opera(() => pede("PATCH", "/api/arvores", { ids: ids(), deleted: false }), `${sel.size} árvore(s) restaurada(s).`); });
+  q("#arv-juntar").addEventListener("click", () => {
+    if (sel.size < 2) { avisa("Selecione dois ou mais troncos para juntar (clique na tabela ou na vista, com Shift para somar).", "aviso"); return; }
+    opera(() => pede("POST", "/api/juntar", { ids: ids() }), `${sel.size} troncos juntos em uma árvore. Dá para desfazer.`);
+  });
+  q("#arv-separar").addEventListener("click", () => {
+    if (sel.size !== 1) { avisa("Selecione um único tronco para separar.", "aviso"); return; }
+    opera(() => pede("POST", "/api/separar", { id: ids()[0] }), "Tronco separado em uma árvore própria. Dá para desfazer.");
+  });
   q("#arv-desf").addEventListener("click", () => opera(() => pede("POST", "/api/desfazer", {}), (r) => {
     const acao = r.desfeita && r.desfeita.acao;
     return "Desfeito: " + (acao === "recorte" ? "mudança do recorte (rode o solo de novo)" : (acao || "última correção")) + ".";

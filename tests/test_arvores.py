@@ -78,6 +78,15 @@ def test_arvore_id_existente_respeitado():
     assert len(tabela_arvores(d)) == 2
 
 
+def test_arvore_id_ausente_ganha_id_novo():
+    d = _df([_fuste(0, 0), _fuste(0.3, 0), _fuste(5, 5)])
+    d["arvore_id"] = [4.0, np.nan, np.nan]
+    assert list(agrupar_fustes(d)) == [4, 5, 6]
+    assert len(tabela_arvores(d)) == 3
+    d["arvore_id"] = [np.nan] * 3
+    assert list(agrupar_fustes(d)) == [1, 2, 3]
+
+
 def test_aggregate_conta_arvores_e_fustes():
     d = _df([_fuste(0, 0, 20), _fuste(0.3, 0, 15), _fuste(5, 5, 10)])
     a = aggregate(d, 100.0)

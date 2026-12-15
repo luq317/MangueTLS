@@ -29,6 +29,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .exportar import MSG_SEM_ARVORES, arvores_ativas, exportar as exporta_parcela, nome_seguro
 from .projeto import Projeto, id_do_projeto
+from .recorte_arquivo import salvar_recorte_laz
 from .sessao import ErroSessao, SPECIES, CONDS, MSG_ZERO_FUSTES
 from tls_mangue.e57_stream import listar_scans, escolher_scans, tem_cor, tem_intensidade
 from tls_mangue.leitura import dentro_de
@@ -490,6 +491,26 @@ def criar_app(projetos=None, nuvem_inicial=None):
             return descreve_recorte(s)
         finally:
             s.crop = anterior  # so propoe: quem aplica e o POST /api/recorte
+
+    @app.post("/api/recorte/salvar", status_code=202)
+    def recorte_salvar(_: Optional[dict] = Body(None)):
+        """Grava o recorte aplicado em <pasta>/exportacao/<projeto>_recorte.laz, relendo o arquivo original (resolucao total)."""
+        estado.exige_livre()
+        p = estado.exige_projeto()
+        s = p.sessao
+        if not p.nuvem or not Path(p.nuvem).exists():
+            raise ErroApi(404, f"Arquivo da nuvem nao encontrado: {p.nuvem}. O recorte e salvo a partir do arquivo original.")
+        poligono, origem = s.corners().copy(), s.origin.copy()
+        camadas = (s.info_leitura or {}).get("camadas")
+        destino = p.pasta / "exportacao" / f"{nome_seguro(Path(p.nuvem).stem)}_recorte.laz"
+
+        def trabalho(progresso):
+            progresso(0.0, "Salvando o recorte")
+            res = salvar_recorte_laz(Path(p.nuvem), destino, poligono, origem, camadas, progresso)
+            p.registrar("salvar_recorte", n=res["n"], arquivo=destino.name)
+            return res
+
+        return dict(tarefa=estado.lancar("Salvar recorte", trabalho))
 
     # ---- solo e deteccao
     @app.post("/api/solo", status_code=202)

@@ -62,6 +62,7 @@ export const api = {
   escolherArquivo: (tipo, inicial) => pede("POST", "/api/escolher-arquivo", { tipo, inicial }),
   camadas: (caminho) => pede("GET", `/api/nuvem/camadas?caminho=${encodeURIComponent(caminho)}`),
   registro: (evento, segundos) => pede("POST", "/api/registro", { evento, segundos }),
+  salvarRecorte: () => pede("POST", "/api/recorte/salvar", {}),
   exportar: (corpo) => pede("POST", "/api/exportar", corpo || {}),
 
   // Espera uma tarefa em segundo plano; chama onProgresso({progresso, mensagem, texto}) e devolve o resultado.

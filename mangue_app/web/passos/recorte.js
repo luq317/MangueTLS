@@ -63,9 +63,16 @@ export function monta(ctx) {
       <button id="rc-desfaz">Desfazer</button>
     </div>
     <div id="rc-info" class="nota"></div>
+    <div class="grupo">
+      <button id="rc-salvar" disabled>Salvar recorte como arquivo (LAZ)</button>
+      <progress id="rc-salvar-prog" max="1" value="0" hidden></progress>
+    </div>
+    <div id="rc-salvar-msg" class="nota" aria-live="polite"></div>
     <button id="rc-seguir" class="principal">Ir para o passo 3: Solo e altura</button>`;
   const q = (s) => painel.querySelector(s);
   const dica = q("#rc-dica"), info = q("#rc-info"), btnAplicar = q("#rc-aplicar");
+  const btnSalvar = q("#rc-salvar"), progSalvar = q("#rc-salvar-prog"), msgSalvar = q("#rc-salvar-msg");
+  let salvando = false;
 
   // ---------- desenho sobre a nuvem (faixa clara, escurecimento e alças ficam em cena.desenhaRecorte)
   function zPlano() { return (cena && cena.estado && cena.estado.zlo) || 0; }
@@ -113,6 +120,7 @@ export function monta(ctx) {
     const r = proposto || atual;
     btnAplicar.textContent = !proposto && atual ? "Recorte aplicado" : "Aplicar recorte";
     btnAplicar.disabled = !proposto;
+    btnSalvar.disabled = !!proposto || !atual || salvando;   // só há o que salvar com um recorte aplicado
     preencheCantos();
     if (!r) { info.textContent = "Ainda sem recorte (o padrão é uma janela de 15 m × 15 m no centro da nuvem)."; return; }
     info.innerHTML = `${proposto ? "<b>Proposto (não aplicado)</b>" : "<b>Recorte aplicado</b>"}: área <b>${r.area_m2.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} m²</b>` +
@@ -323,6 +331,21 @@ export function monta(ctx) {
     termina(pontos.slice());
   });
   btnAplicar.addEventListener("click", aplicar);
+  btnSalvar.addEventListener("click", async () => {
+    salvando = true; btnSalvar.disabled = true; progSalvar.hidden = false; progSalvar.value = 0; msgSalvar.textContent = "Iniciando…";
+    try {
+      const { tarefa } = await api.salvarRecorte();
+      const r = await api.tarefa(tarefa, (t) => { progSalvar.value = t.progresso || 0; msgSalvar.textContent = t.texto; });
+      const nome = String(r.caminho).split(/[\\/]/).pop();
+      msgSalvar.innerHTML = "";
+      const b = document.createElement("b"); b.textContent = r.caminho;
+      const a = document.createElement("a"); a.href = `/api/exportacao/${encodeURIComponent(nome)}`; a.textContent = "Baixar o arquivo"; a.download = nome;
+      msgSalvar.append("Recorte salvo em ", b, `: ${Number(r.n).toLocaleString("pt-BR")} pontos, na resolução original. `, a, ".");
+      if (r.aviso) { const av = document.createElement("div"); av.className = "aviso-caixa"; av.textContent = r.aviso; msgSalvar.append(av); }
+      avisa("Recorte salvo em LAZ.", "ok");
+    } catch (e) { msgSalvar.textContent = ""; avisa(e.message, "erro"); }
+    finally { salvando = false; progSalvar.hidden = true; mostra(true); }
+  });
 
   q("#rc-sug").addEventListener("click", async () => {
     const area = parseFloat(q("#rc-area").value);

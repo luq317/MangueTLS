@@ -276,6 +276,109 @@ export function criaVista(container, opc = {}) {
   };
   let melhorC = null;
 
+  // ---------------------------------------------------------------- recorte: faixa, escurecimento e alças
+  // Faixa e alças são malhas (a maioria dos navegadores ignora a espessura de THREE.Line) e ficam sem teste de profundidade,
+  // para a nuvem não esconder o contorno. Tudo no plano z = zlo, o mesmo plano onde o clique do mouse é convertido em x,y.
+  const ESTILO_RECORTE = {
+    desenho: { faixa: 0xffea00, borda: 0x0d0d0d },
+    proposto: { faixa: 0xffea00, borda: 0x0d0d0d },
+    aplicado: { faixa: 0xffffff, borda: 0x0d0d0d },
+  };
+  const recortes = new Map();   // estado -> {cantos, opc, lado, grupo}
+  const alturaVisivel = () => 2 * camera.position.distanceTo(ctl.target) * Math.tan((camera.fov * Math.PI) / 360);
+  const ladoVisivel = () => alturaVisivel() * Math.max(camera.aspect, 1);
+  const pxMundo = () => alturaVisivel() / Math.max(canvas.clientHeight, 1);
+
+  function geoFaixa(pts, fechado, larg, z) {
+    const h = larg / 2, v = [];
+    const n = fechado ? pts.length : pts.length - 1;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 1e-9) continue;
+      const dx = (b[0] - a[0]) / L, dy = (b[1] - a[1]) / L, nx = -dy * h, ny = dx * h;
+      const A = [a[0] - dx * h, a[1] - dy * h], B = [b[0] + dx * h, b[1] + dy * h];
+      const q = [[A[0] + nx, A[1] + ny], [A[0] - nx, A[1] - ny], [B[0] - nx, B[1] - ny], [B[0] + nx, B[1] + ny]];
+      for (const k of [0, 1, 2, 0, 2, 3]) v.push(q[k][0], q[k][1], z);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+    return g;
+  }
+  function malha(geo, cor, ordem, opacidade = 1) {
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: cor, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: opacidade < 1, opacity: opacidade }));
+    m.renderOrder = ordem; m.raycast = () => {};   // não captura cliques
+    return m;
+  }
+  function removeRecorte(e) {
+    const r = recortes.get(e);
+    if (!r) return;
+    cena3.remove(r.grupo);
+    r.grupo.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    recortes.delete(e);
+  }
+  function constroiRecorte(e, cantos, opc) {
+    const est = ESTILO_RECORTE[e] || ESTILO_RECORTE.proposto;
+    const aberto = !!opc.aberto, lado = ladoVisivel(), larg = Math.max(0.15, 0.006 * lado), z = estado.zlo;
+    const grupo = new THREE.Group();
+    grupo.name = "recorte-" + e;
+    if (opc.escurece ?? e !== "aplicado") {
+      if (!aberto && cantos.length >= 3) {
+        const box = new THREE.Box3();
+        const c = camadas.get("amostra");
+        if (c) {
+          const passo = Math.max(1, Math.floor(c.n / 20000));
+          for (let i = 0; i < c.n; i += passo) box.expandByPoint(new THREE.Vector3(c.xyz[3 * i], c.xyz[3 * i + 1], 0));
+        }
+        for (const p of cantos) box.expandByPoint(new THREE.Vector3(p[0], p[1], 0));
+        box.expandByScalar(lado * 0.1);
+        const forma = new THREE.Shape([new THREE.Vector2(box.min.x, box.min.y), new THREE.Vector2(box.max.x, box.min.y), new THREE.Vector2(box.max.x, box.max.y), new THREE.Vector2(box.min.x, box.max.y)]);
+        forma.holes.push(new THREE.Path(cantos.map((p) => new THREE.Vector2(p[0], p[1]))));
+        const sombra = malha(new THREE.ShapeGeometry(forma), 0x000000, 5, 0.55);
+        sombra.position.z = z;
+        grupo.add(sombra);
+      }
+    }
+    if (cantos.length >= 2) {
+      const borda = malha(geoFaixa(cantos, !aberto, larg * 2, z), est.borda, 6);
+      const faixa = malha(geoFaixa(cantos, !aberto, larg, z), est.faixa, 7);
+      grupo.add(borda, faixa);
+    }
+    if (opc.alcas) {
+      const px = pxMundo();
+      for (const p of cantos) {
+        const fora = malha(new THREE.PlaneGeometry(20 * px, 20 * px), 0x0d0d0d, 8);
+        const dentro = malha(new THREE.PlaneGeometry(14 * px, 14 * px), 0xffffff, 9);
+        fora.position.set(p[0], p[1], z); dentro.position.set(p[0], p[1], z);
+        grupo.add(fora, dentro);
+      }
+    }
+    cena3.add(grupo);
+    recortes.set(e, { cantos, opc, lado, grupo });
+  }
+
+  // Liga e desliga os movimentos da câmera (usado enquanto o usuário desenha ou arrasta uma alça).
+  cena.travaCamera = (trava) => { ctl.enableRotate = !trava; ctl.enablePan = !trava; ctl.enableZoom = !trava; };
+  // cantos: [[x,y],...] locais. estado: "desenho" | "proposto" | "aplicado". Opções: alcas, escurece, aberto (linha sem fechar).
+  // Sem cantos, apaga o desenho daquele estado.
+  cena.desenhaRecorte = (cantos, opc = {}) => {
+    const e = opc.estado || "proposto";
+    removeRecorte(e);
+    if (cantos && cantos.length >= 2) constroiRecorte(e, cantos, opc);
+    sujo = true;
+  };
+  cena.limpaRecorte = () => { for (const e of [...recortes.keys()]) removeRecorte(e); sujo = true; };
+  // Posição na tela (pixels do canvas) de um canto, para o teste de proximidade das alças.
+  cena.cantoNaTela = (x, y) => {
+    const r = canvas.getBoundingClientRect(), p = new THREE.Vector3(x, y, estado.zlo).project(camera);
+    return [r.left + ((p.x + 1) / 2) * r.width, r.top + ((1 - p.y) / 2) * r.height];
+  };
+  // A faixa e as alças têm tamanho fixo na tela: refaz quando o zoom muda o bastante.
+  ctl.addEventListener("change", () => {
+    const l = ladoVisivel();
+    for (const [e, r] of [...recortes]) if (Math.abs(l / r.lado - 1) > 0.05) { removeRecorte(e); constroiRecorte(e, r.cantos, r.opc); }
+  });
+
   // ---------------------------------------------------------------- carga da nuvem
   let amostraCab = null, amostraSoRecorte = false;
   let sinalAmostra = null, sinalRegiao = null, temporizador = null;
@@ -286,9 +389,11 @@ export function criaVista(container, opc = {}) {
     sinalAmostra = new AbortController();
     cena.removeCamada("regiao");
     amostraSoRecorte = soRecorte;
+    estado.soRecorte = soRecorte;
     const modo = estado.modo;
     const r = await api.amostra(n, modo, sinalAmostra.signal, soRecorte);
     amostraCab = r.cab;
+    estado.totalAmostra = r.cab.total;
     cena.adicionaCamada("amostra", r);
     estado.extent = r.cab.extent;
     estado.origin = r.cab.origin;

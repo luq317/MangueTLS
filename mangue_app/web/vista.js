@@ -149,6 +149,20 @@ export function criaVista(container, opc = {}) {
   requestAnimationFrame(laco);
 
   // ---------------------------------------------------------------- camadas
+  // Vista de cima quase ortogonal: a câmera fica a >= 10x a amplitude de altura acima da nuvem e o zoom da câmera
+  // compensa a distância, para a área ficar do mesmo tamanho na tela. Assim a copa não se afasta do contorno traçado no chão.
+  // dAjuste: distância do alvo que enche a tela com zoom 1.
+  function topoDistante(cx, cy, zAlvo, dAjuste) {
+    const D = Math.max(dAjuste, 10 * (estado.zhi - estado.zlo) + Math.max(0, estado.zhi - zAlvo));
+    ctl.target.set(cx, cy, zAlvo);
+    camera.position.set(cx, cy - D * 0.001, zAlvo + D);
+    camera.zoom = D / dAjuste;
+    camera.near = Math.min(camera.near, D / 100); camera.far = Math.max(camera.far, D * 3);
+    camera.updateProjectionMatrix();
+    ctl.maxDistance = Math.max(ctl.maxDistance, D * 3);
+    ctl.update();
+    sujo = true;
+  }
   const cena = {
     THREE, camera, controles: ctl, renderer, canvas, estado,
     renderiza, pedeQuadro: () => { sujo = true; },
@@ -210,6 +224,7 @@ export function criaVista(container, opc = {}) {
       const raio = Math.max(tam.x, tam.y, tam.z, 1);
       ctl.target.copy(centro);
       camera.position.set(centro.x + raio * 0.9, centro.y - raio * 0.9, centro.z + raio * 0.7);
+      camera.zoom = 1;
       camera.near = raio / 1000; camera.far = raio * 50;
       camera.updateProjectionMatrix();
       ctl.minDistance = 0.5; ctl.maxDistance = raio * 10;
@@ -223,21 +238,13 @@ export function criaVista(container, opc = {}) {
       const xs = cantos.map((c) => c[0]), ys = cantos.map((c) => c[1]);
       const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
       const t = Math.tan((camera.fov * Math.PI) / 360) * 2;
-      const d = Math.max(1.15 * Math.max((y1 - y0) / t, (x1 - x0) / (t * Math.max(camera.aspect, 0.1))), estado.zhi - estado.zlo + 1, 2);
+      const dAjuste = Math.max(1.15 * Math.max((y1 - y0) / t, (x1 - x0) / (t * Math.max(camera.aspect, 0.1))), 2);   // distância que enche a tela com zoom 1
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-      ctl.target.set(cx, cy, estado.zlo);
-      camera.position.set(cx, cy - d * 0.001, estado.zlo + d);
-      camera.near = Math.min(camera.near, d / 100); camera.far = Math.max(camera.far, d * 20);
-      camera.updateProjectionMatrix();
-      ctl.maxDistance = Math.max(ctl.maxDistance, d * 2);
-      ctl.update();
-      sujo = true;
+      topoDistante(cx, cy, estado.zlo, dAjuste);
     },
-    olhaDeCima() {
-      const d = camera.position.distanceTo(ctl.target);
-      camera.position.set(ctl.target.x, ctl.target.y - d * 0.001, ctl.target.z + d);
-      ctl.update();
-      sujo = true;
+    olhaDeCima() {   // mesma área na tela, mas com a câmera longe (quase mapa)
+      const dAjuste = camera.position.distanceTo(ctl.target) / camera.zoom;
+      topoDistante(ctl.target.x, ctl.target.y, ctl.target.z, dAjuste);
     },
 
     // Ponto mais proximo do raio do clique (x,y em pixels do canvas). Devolve {x,y,z} local ou null.
@@ -247,7 +254,7 @@ export function criaVista(container, opc = {}) {
       const ray = new THREE.Raycaster();
       ray.setFromCamera(ndc, camera);
       const o = ray.ray.origin, d = ray.ray.direction;
-      const tanPx = Math.tan((camera.fov * Math.PI) / 360) * 2 / r.height * 5; // 5 px de tolerancia
+      const tanPx = Math.tan((camera.fov * Math.PI) / 360) / camera.zoom * 2 / r.height * 5; // 5 px de tolerancia
       let melhor = null, tMelhor = Infinity;
       for (const c of camadas.values()) {
         if (c.cor) continue;
@@ -302,7 +309,7 @@ export function criaVista(container, opc = {}) {
     aplicado: { faixa: 0xffffff, borda: 0x0d0d0d },
   };
   const recortes = new Map();   // estado -> {cantos, opc, lado, grupo}
-  const alturaVisivel = () => 2 * camera.position.distanceTo(ctl.target) * Math.tan((camera.fov * Math.PI) / 360);
+  const alturaVisivel = () => 2 * camera.position.distanceTo(ctl.target) * Math.tan((camera.fov * Math.PI) / 360) / camera.zoom;
   const ladoVisivel = () => alturaVisivel() * Math.max(camera.aspect, 1);
   const pxMundo = () => alturaVisivel() / Math.max(canvas.clientHeight, 1);
 
@@ -441,7 +448,7 @@ export function criaVista(container, opc = {}) {
     if (!amostraCab || !camadas.has("amostra")) return;
     if (amostraCab.n >= amostraCab.total) return; // a amostra ja tem todos
     const dist = camera.position.distanceTo(ctl.target);
-    const meia = dist * Math.tan((camera.fov * Math.PI) / 360) * Math.max(camera.aspect, 1);
+    const meia = (dist * Math.tan((camera.fov * Math.PI) / 360) / camera.zoom) * Math.max(camera.aspect, 1);
     const ex = estado.extent;
     if (meia * 2 > 0.45 * Math.max(ex[0], ex[1])) { // longe: so a amostra
       cena.removeCamada("regiao");

@@ -217,6 +217,22 @@ export function criaVista(container, opc = {}) {
       sujo = true;
       if (cena.aoEnquadrar) cena.aoEnquadrar({ zlo: box.min.z, zhi: box.max.z, tam: tam.toArray() });
     },
+    // Vista de cima ajustada a um polígono (cantos locais). A câmera fica acima do ponto mais alto, para não cortar a copa.
+    enquadraCaixa(cantos) {
+      if (!cantos || !cantos.length) return;
+      const xs = cantos.map((c) => c[0]), ys = cantos.map((c) => c[1]);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const t = Math.tan((camera.fov * Math.PI) / 360) * 2;
+      const d = Math.max(1.15 * Math.max((y1 - y0) / t, (x1 - x0) / (t * Math.max(camera.aspect, 0.1))), estado.zhi - estado.zlo + 1, 2);
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      ctl.target.set(cx, cy, estado.zlo);
+      camera.position.set(cx, cy - d * 0.001, estado.zlo + d);
+      camera.near = Math.min(camera.near, d / 100); camera.far = Math.max(camera.far, d * 20);
+      camera.updateProjectionMatrix();
+      ctl.maxDistance = Math.max(ctl.maxDistance, d * 2);
+      ctl.update();
+      sujo = true;
+    },
     olhaDeCima() {
       const d = camera.position.distanceTo(ctl.target);
       camera.position.set(ctl.target.x, ctl.target.y - d * 0.001, ctl.target.z + d);
@@ -277,6 +293,7 @@ export function criaVista(container, opc = {}) {
   let melhorC = null;
 
   // ---------------------------------------------------------------- recorte: faixa, escurecimento e alças
+  // Tudo transparente (opacidade 1 na faixa e nas alças) para entrar no mesmo passe da sombra e vencer pelo renderOrder.
   // Faixa e alças são malhas (a maioria dos navegadores ignora a espessura de THREE.Line) e ficam sem teste de profundidade,
   // para a nuvem não esconder o contorno. Tudo no plano z = zlo, o mesmo plano onde o clique do mouse é convertido em x,y.
   const ESTILO_RECORTE = {
@@ -306,7 +323,7 @@ export function criaVista(container, opc = {}) {
     return g;
   }
   function malha(geo, cor, ordem, opacidade = 1) {
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: cor, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: opacidade < 1, opacity: opacidade }));
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: cor, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, opacity: opacidade }));
     m.renderOrder = ordem; m.raycast = () => {};   // não captura cliques
     return m;
   }

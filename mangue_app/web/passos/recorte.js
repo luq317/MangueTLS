@@ -121,9 +121,10 @@ export function monta(ctx) {
     if (!r.poligono) { q("#rc-cx").value = r.cx.toFixed(2); q("#rc-cy").value = r.cy.toFixed(2); q("#rc-w").value = r.w.toFixed(2); q("#rc-h").value = r.h.toFixed(2); if (!semAng) q("#rc-ang").value = r.ang.toFixed(1); }
   }
   // A caixa Cantos mostra os 4 cantos no sistema escolhido; o servidor faz a conversão inversa ao receber (coordenadas: "utm").
+  function origemSel() { return q("#rc-coord").value === "utm" && cena && cena.estado.origin ? cena.estado.origin : [0, 0]; }
   function preencheCantos() {
     const r = proposto || atual, c = r && r.cantos && r.cantos.length === 4 ? r.cantos : null;
-    const o = q("#rc-coord").value === "utm" && cena && cena.estado.origin ? cena.estado.origin : [0, 0];
+    const o = origemSel();
     for (let k = 0; k < 4; k++) {
       q(`#rc-c${k}x`).value = c ? (c[k][0] + o[0]).toFixed(2) : "";
       q(`#rc-c${k}y`).value = c ? (c[k][1] + o[1]).toFixed(2) : "";
@@ -154,12 +155,14 @@ export function monta(ctx) {
     if (proposto.poligono) {   // polígono: só o vértice
       const cantos = proposto.cantos.map((c) => c.slice()); cantos[i] = p;
       proposto = propostoPol(cantos);
-    } else {   // retângulo: o canto oposto fica parado e o ângulo se mantém
-      const o = proposto.cantos[(i + 2) % 4], a = (proposto.ang * Math.PI) / 180;
+    } else {   // retângulo: o canto oposto (guardado no começo do arrasto) fica parado e o ângulo se mantém
+      const o = arrasto.fixo, a = (arrasto.ang * Math.PI) / 180;
       const u = [Math.cos(a), Math.sin(a)], v = [-Math.sin(a), Math.cos(a)];
       const d = [p[0] - o[0], p[1] - o[1]];
-      const w = Math.max(Math.abs(d[0] * u[0] + d[1] * u[1]), 0.1), h = Math.max(Math.abs(d[0] * v[0] + d[1] * v[1]), 0.1);
-      proposto = propostoRet((o[0] + p[0]) / 2, (o[1] + p[1]) / 2, w, h, proposto.ang);
+      const lado = (x) => (Math.abs(x) < 0.1 ? (x < 0 ? -0.1 : 0.1) : x);   // lado mínimo de 0,1 m, com o sinal do arrasto
+      const du = lado(d[0] * u[0] + d[1] * u[1]), dv = lado(d[0] * v[0] + d[1] * v[1]);
+      const cx = o[0] + (du * u[0] + dv * v[0]) / 2, cy = o[1] + (du * u[1] + dv * v[1]) / 2;
+      proposto = propostoRet(cx, cy, Math.abs(du), Math.abs(dv), arrasto.ang);
     }
     mostra(); redesenha();
   }
@@ -186,7 +189,7 @@ export function monta(ctx) {
       const antes = proposto;
       deixaVerTudo();
       if (!proposto) proposto = deAtual(atual);
-      inicia({ tipo: "alca", i, antes }, ev);
+      inicia({ tipo: "alca", i, antes, fixo: proposto.cantos[(i + 2) % 4].slice(), ang: proposto.ang }, ev);
       mostra(); redesenha();
     }
   }
@@ -285,13 +288,15 @@ export function monta(ctx) {
       mostra(); redesenha();
       avisa("Recorte aplicado. Rode o solo de novo (passo 3).", "ok");
     } catch (e) { avisa(e.message, "erro"); btnAplicar.disabled = false; return; }
+    if (cena && cena.enquadraCaixa) cena.enquadraCaixa(atual.cantos);   // vista de cima ajustada ao recorte
     await carregaVista(true);   // a vista passa a mostrar só o que está dentro
   }
-  // Cantos vindos de um CSV ou da caixa Cantos: o servidor converte do sistema escolhido e aplica; a vista fica só com o recorte.
+  // Cantos vindos de um CSV: o servidor converte do sistema escolhido e aplica; a vista fica só com o recorte.
   async function aplicaPoligono(pts) {
     const r = await api.recorte({ poligono: pts, coordenadas: q("#rc-coord").value });
     atual = r; estado.recorte = r; estado.solo = false; proposto = null;
-    mostra(); redesenha(); if (cena) cena.olhaDeCima();
+    mostra(); redesenha();
+    if (cena && cena.enquadraCaixa) cena.enquadraCaixa(atual.cantos);
     await carregaVista(true);
     return r;
   }
@@ -304,8 +309,14 @@ export function monta(ctx) {
   q("#rc-usa-cantos").addEventListener("click", async () => {
     const v = [0, 1, 2, 3].map((k) => [parseFloat(q(`#rc-c${k}x`).value), parseFloat(q(`#rc-c${k}y`).value)]);
     if (!v.every((c) => Number.isFinite(c[0]) && Number.isFinite(c[1]))) { avisa("Preencha x e y dos 4 cantos com números.", "aviso"); return; }
-    try { const r = await aplicaPoligono(v); avisa(`Cantos aplicados: ${fmt(r.area_m2, 1)} m². Rode o solo de novo (passo 3).`, "ok"); }
-    catch (e) { avisa(e.message, "erro"); }
+    const r = proposto || atual, o = origemSel();
+    deixaVerTudo();
+    if (r && !r.poligono && r.cantos.length === 4 && r.cantos.every((c, k) => Math.abs(c[0] + o[0] - v[k][0]) < 0.006 && Math.abs(c[1] + o[1] - v[k][1]) < 0.006)) {
+      proposto = proposto || deAtual(atual);   // os campos ainda descrevem o retângulo atual: continua retângulo
+    } else {
+      proposto = propostoPol(v.map((c) => [c[0] - o[0], c[1] - o[1]]));   // o mesmo deslocamento da caixa Cantos (arquivo -> local)
+    }
+    mostra(); redesenha(); cena.olhaDeCima();
   });
   q("#rc-fechar").addEventListener("click", () => {
     if (pontos.length < 3) { avisa("O polígono precisa de pelo menos 3 vértices.", "aviso"); return; }

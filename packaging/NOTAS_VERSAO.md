@@ -1,25 +1,24 @@
-## MangueTLS 0.3.0 (versão de teste)
+## MangueTLS 0.4.0b1 (versão de teste)
 
-Primeira versão com **instaladores**: não precisa instalar Python.
+**Esta é uma versão de teste (beta) do pacote 1: abrir a nuvem, recortar a parcela e salvar o recorte.** Ela serve para conferir, numa máquina de verdade, se a abertura ficou mais rápida e se a cor e o recorte funcionam. Se você só quer usar o programa no trabalho, continue com a versão 0.3.0 até a versão final sair.
+
+**Como testar:** siga a [lista de teste no Windows](https://github.com/luq317/MangueTLS/blob/main/docs/TESTE_WINDOWS.md) e anote o que acontecer em cada item. A instalação é a mesma da 0.3.0 (veja o [Manual](https://github.com/luq317/MangueTLS/blob/main/docs/MANUAL.md)). Se a tela parecer a da versão anterior, aperte Ctrl+F5.
 
 | Sistema | Arquivo |
 |---|---|
 | Windows 10 ou 11 | `MangueTLS-Setup-Windows.exe` |
 | Mac com chip Apple (M1 ou mais novo) | `MangueTLS-macOS-AppleSilicon.dmg` |
 
-**Como instalar e usar:** [Manual com imagens](https://github.com/luq317/MangueTLS/blob/main/docs/MANUAL.md). Na primeira vez, o Windows e o Mac mostram um aviso de segurança porque os instaladores não têm assinatura digital; o manual mostra como seguir.
-
 ### Novidades
-- App no navegador com seis passos: abrir, recortar, solo, classes (em construção), árvores e relatório. Substitui a janela Qt da versão 0.2.0.
-- Botão **Procurar nuvem no computador…**, que abre a janela de arquivos do sistema.
-- Revisão das árvores: remover, restaurar, adicionar clicando no tronco, remedir o DAP, espécie, condição e desfazer.
-- Relatório em PDF e HTML, tabelas CSV e nuvem LAZ com o número de cada árvore.
-- Ícone do programa.
-
-### Corrigido desde a 0.3.0-teste1
-- No instalador, abrir uma nuvem falhava com `unrecognized arguments: -m ...`. Corrigido, e o build agora abre uma nuvem com o executável antes de publicar.
+- **Abrir mais rápido e com menos memória.** Arquivos E57 e LAS/LAZ são lidos em blocos. A barra de progresso mostra a etapa e o tempo, e no fim a tela diz quanto a abertura demorou e onde está a pasta do projeto.
+- **Cor e intensidade do arquivo** aparecem na vista 3D (*Cor real* e *Intensidade*).
+- **Camadas do E57.** Se o arquivo tem várias camadas (scans), o programa lista e você marca as que quer abrir.
+- **Recortar desenhando na tela.** Arraste um retângulo ou marque os vértices de um polígono na vista de cima, ajuste pelos quadradinhos dos cantos e clique em *Aplicar recorte*. Depois disso a vista mostra só o recorte.
+- **Salvar o recorte como arquivo LAZ**, na resolução original do arquivo, com cor e intensidade.
+- **Projetos reabertos mantêm o trabalho.** Recorte, árvores e correções continuam ao reabrir, inclusive depois de *Reler o arquivo*. Se o projeto passar a ser de outra nuvem, as correções antigas ficam numa cópia `correcoes_<data>.json` na pasta do projeto.
+- **`log.txt` na pasta do projeto** com o que o programa fez, os tempos de cada etapa e os erros. Se algo travar ou falhar, mande esse arquivo junto com o problema.
 
 ### Limitações
-Versão de teste: confira todas as árvores na tela. Recall de 68% a 93% e cerca de 1 detecção falsa em cada 3 antes da revisão. Detalhes em [Limitações](https://github.com/luq317/MangueTLS/blob/main/docs/LIMITACOES.md).
+Continua valendo tudo o que está em [Limitações](https://github.com/luq317/MangueTLS/blob/main/docs/LIMITACOES.md): confira todas as árvores na tela. O instalador foi testado automaticamente, mas ainda não numa máquina Windows real de 8 GB com nuvem grande. É isso que esta versão quer descobrir.
 
-Problemas: abra uma [issue](https://github.com/luq317/MangueTLS/issues) com uma foto da tela. Não anexe nuvens nem planilhas.
+Problemas: abra uma [issue](https://github.com/luq317/MangueTLS/issues) com uma foto da tela e o `log.txt`. Não anexe nuvens nem planilhas.

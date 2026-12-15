@@ -47,7 +47,7 @@ Mac com processador Intel ainda não tem instalador. Nesse caso, use o [código-
 
 Ao abrir, aparece uma **janela preta** (Windows) ou uma janela do **Terminal** (Mac), e o navegador abre sozinho na página do MangueTLS. A janela preta é o programa: **deixe-a aberta enquanto trabalha**. Fechar a janela encerra o MangueTLS.
 
-O programa roda só no seu computador. O endereço da página é algo como `http://127.0.0.1:8765/`. Se o navegador não abrir sozinho, copie o endereço que aparece na janela preta e cole no Chrome, Edge ou Firefox.
+O programa roda só no seu computador. O endereço da página é algo como `http://127.0.0.1:8765/tela/0.4.0b1/`. Se o navegador não abrir sozinho, copie o endereço que aparece na janela preta e cole no Chrome, Edge ou Firefox.
 
 ![Tela inicial](img/manual/01_tela_inicial.jpg)
 
@@ -72,7 +72,7 @@ Quando a nuvem abre, ela aparece na vista 3D e o painel mostra quantos pontos fo
 
 ## 4. Passo 2: recortar a parcela
 
-Tudo o que ficar fora do recorte é ignorado nos passos seguintes. A vista 3D fica de cima para você marcar a parcela. Há quatro formas de marcar:
+Tudo o que ficar fora do recorte é ignorado nos passos seguintes. A vista 3D vira para cima (vista de cima) quando você começa a desenhar, pede uma sugestão ou importa os cantos, e de novo depois de **Aplicar recorte**. Há quatro formas de marcar:
 
 - **Desenhar retângulo**: clique no botão, aperte o mouse num canto da parcela e arraste até o canto oposto. Enquanto você desenha, a câmera fica travada;
 - **Desenhar polígono**: clique em cada vértice, em ordem, e depois em **Fechar polígono**;

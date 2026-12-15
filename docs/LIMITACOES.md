@@ -40,7 +40,7 @@ O que esses números significam na prática:
 
 ## Nuvens grandes
 
-- Arquivos E57 e LAS/LAZ são lidos em blocos, sem carregar tudo na memória (E57 de 3,5 GB em cerca de 15 s e menos de 1 GB de memória nos testes; um LAS de 1 GB passou de 3,6 GB para 1,3 GB de pico de memória num Mac). Quando o arquivo repete a mesma nuvem em vários scans, como nas exportações do CloudCompare, o programa lista as camadas e você escolhe quais abrir. Camadas que se sobrepõem podem repetir pontos.
+- Arquivos E57 e LAS/LAZ são lidos em blocos, sem carregar tudo na memória (E57 de 3,5 GB em cerca de 15 s e cerca de 1,6 GB de memória nos testes; um LAS de 1 GB passou de 3,6 GB para 1,3 GB de pico de memória num Mac). Quando o arquivo repete a mesma nuvem em vários scans, como nas exportações do CloudCompare, o programa lista as camadas e você escolhe quais abrir. Camadas que se sobrepõem podem repetir pontos.
 - Formatos E57 menos comuns caem num leitor que carrega tudo na memória. Se faltar memória, use voxel maior.
 - A vista 3D mostra no máximo 3 milhões de pontos. Os cálculos usam a nuvem inteira.
 - O recorte salvo (*Salvar recorte como arquivo (LAZ)*) é um arquivo LAZ, na resolução original, com cor e intensidade. Projetos abertos por uma versão antiga não têm cor até você usar *Reler o arquivo*.

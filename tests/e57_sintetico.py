@@ -40,18 +40,43 @@ def _bits(valores, largura):
     return out.tobytes()
 
 
-def escreve_e57(path, scans, extras=("estado2bits", "cor"), precisao="single", bloco=1024, esferico=False):
-    """scans: lista de dicts {nome, xyz (n,3), pose=(w,x,y,z,tx,ty,tz) ou None}. `bloco` deve ser multiplo de 8.
-    extras: campos alem de x,y,z: 'estado2bits' (Integer 0..2), 'bit1' (Integer 0..1), 'cor' (R,G,B 0..255), 'intensidade'."""
+def _empacota_bits(valores, largura):
+    """Empacota inteiros nao negativos de `largura` bits (1 a 64) num fluxo continuo, bit menos significativo primeiro,
+    sem quebra entre pacotes: o ultimo byte so e completado com zeros no fim do fluxo."""
+    v = np.asarray(valores).astype(np.uint64)
+    bits = ((v[:, None] >> np.arange(largura, dtype=np.uint64)) & np.uint64(1)).astype(np.uint8).ravel()
+    return np.packbits(bits, bitorder="little").tobytes()
+
+
+def escreve_e57(path, scans, extras=("estado2bits", "cor"), precisao="single", bloco=1024, esferico=False, coord_bits=None):
+    """scans: lista de dicts {nome, xyz (n,3), pose=(w,x,y,z,tx,ty,tz) ou None, rgb (n,3) uint8 e intensidade (n,)
+    opcionais}. `bloco` deve ser multiplo de 8.
+    extras: campos alem de x,y,z: 'estado2bits' (Integer 0..2), 'bit1' (Integer 0..1), 'cor' (R,G,B Integer 0..255),
+    'cor16' (Integer 0..65535, gravada como c*257), 'cor_float' (Float 0..1, gravada como c/255), 'intensidade'
+    (Integer 0..255), 'intensidade_float' (Float 0..255).
+    coord_bits: grava x, y, z como ScaledInteger de escala 0,001 com essa largura (o minimo e o menor valor dos scans);
+    cada campo e um fluxo de bits continuo cortado em bytes entre os pacotes, entao um valor atravessa dois pacotes."""
     dt = "<f4" if precisao == "single" else "<f8"
     nomes_xyz = ("sphericalRange", "sphericalAzimuth", "sphericalElevation") if esferico else ("cartesianX", "cartesianY", "cartesianZ")
-    campos = [_campo(c, precisao) for c in nomes_xyz]
+    inteiros = None
+    if coord_bits:
+        todos = np.vstack([np.asarray(sc["xyz"]) for sc in scans])
+        mins = np.round(todos.min(axis=0) / 0.001).astype(np.int64)
+        assert (np.round(todos.max(axis=0) / 0.001) - mins).max() < 2 ** coord_bits, "coordenadas nao cabem em coord_bits"
+        inteiros = lambda xyz: np.round(np.asarray(xyz) / 0.001).astype(np.int64) - mins
+        campos = [f'<{c} type="ScaledInteger" minimum="{mins[k]}" maximum="{mins[k] + 2 ** coord_bits - 1}" scale="0.001" offset="0"/>'
+                  for k, c in enumerate(nomes_xyz)]
+    else:
+        campos = [_campo(c, precisao) for c in nomes_xyz]
     if "linhacoluna" in extras:   # indices de 12 e 14 bits (largura incomum, como nos E57 estruturados da Faro)
         campos += [_campo("rowIndex", "int", 0, 3413), _campo("columnIndex", "int", 0, 8277)]
     if "estado2bits" in extras: campos.append(_campo("cartesianInvalidState", "int", 0, 2))
     if "bit1" in extras: campos.append(_campo("bitUm", "int", 0, 1))
     if "intensidade" in extras: campos.append(_campo("intensity", "int", 0, 255))
+    if "intensidade_float" in extras: campos.append('<intensity type="Float" precision="single" minimum="0" maximum="255"/>')
     if "cor" in extras: campos += [_campo(c, "int", 0, 255) for c in ("colorRed", "colorGreen", "colorBlue")]
+    if "cor16" in extras: campos += [_campo(c, "int", 0, 65535) for c in ("colorRed", "colorGreen", "colorBlue")]
+    if "cor_float" in extras: campos += [f'<{c} type="Float" precision="single" minimum="0" maximum="1"/>' for c in ("colorRed", "colorGreen", "colorBlue")]
     proto = "".join(campos)
     logico = bytearray(b"\0" * 48)                      # cabecalho (preenchido no fim)
     secoes = []
@@ -62,14 +87,25 @@ def escreve_e57(path, scans, extras=("estado2bits", "cor"), precisao="single", b
         rng = np.random.default_rng(0)
         data_off = None
         pacotes = bytearray()
+        rgb = np.asarray(sc["rgb"], np.uint8) if sc.get("rgb") is not None else rng.integers(0, 256, (n, 3)).astype(np.uint8)
+        inten = np.asarray(sc["intensidade"]) if sc.get("intensidade") is not None else rng.integers(0, 256, n)
+        if inteiros:
+            ints = inteiros(xyz); fluxos = [_empacota_bits(ints[:, k], coord_bits) for k in range(3)]
+            corte = lambda i: len(fluxos[0]) if i >= n else min(i * coord_bits // 8 + 1, len(fluxos[0])) if i else 0   # +1: o valor i atravessa o pacote
         for a in range(0, n, bloco):
-            b = xyz[a:a + bloco]; m = len(b); streams = [b[:, k].astype(dt).tobytes() for k in range(3)]
+            b = xyz[a:a + bloco]; m = len(b)
+            if inteiros: streams = [fl[corte(a):corte(a + m)] for fl in fluxos]
+            else: streams = [b[:, k].astype(dt).tobytes() for k in range(3)]
             if "linhacoluna" in extras:
                 streams += [rng.integers(0, 256, -(-m * 12 // 8)).astype(np.uint8).tobytes(), rng.integers(0, 256, -(-m * 14 // 8)).astype(np.uint8).tobytes()]
             if "estado2bits" in extras: streams.append(_bits(np.zeros(m, np.uint8), 2))  # 0 = valido
             if "bit1" in extras: streams.append(_bits(rng.integers(0, 2, m), 1))
-            if "intensidade" in extras: streams.append(rng.integers(0, 256, m).astype(np.uint8).tobytes())
-            if "cor" in extras: streams += [rng.integers(0, 256, m).astype(np.uint8).tobytes() for _ in range(3)]
+            c = rgb[a:a + m]; it = inten[a:a + m]
+            if "intensidade" in extras: streams.append(it.astype(np.uint8).tobytes())
+            if "intensidade_float" in extras: streams.append(it.astype("<f4").tobytes())
+            if "cor" in extras: streams += [c[:, k].tobytes() for k in range(3)]
+            if "cor16" in extras: streams += [(c[:, k].astype("<u2") * 257).astype("<u2").tobytes() for k in range(3)]
+            if "cor_float" in extras: streams += [(c[:, k] / 255.0).astype("<f4").tobytes() for k in range(3)]
             corpo = struct.pack("<H", len(streams)) + struct.pack("<%dH" % len(streams), *[len(s) for s in streams]) + b"".join(streams)
             tam = 4 + len(corpo); pad = (-tam) % 4; tam += pad
             pacotes += struct.pack("<BBH", 1, 0, tam - 1) + corpo + b"\0" * pad

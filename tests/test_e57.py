@@ -9,10 +9,10 @@ import pytest
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).parent))
-from e57_sintetico import escreve_e57  # noqa: E402
+from e57_sintetico import escreve_e57, _empacota_bits  # noqa: E402
 
 from tls_mangue import io_clouds  # noqa: E402
-from tls_mangue.e57_stream import ler_scan_xyz, listar_scans  # noqa: E402
+from tls_mangue.e57_stream import ler_scan, ler_scan_xyz, listar_scans, tem_cor, tem_intensidade  # noqa: E402
 
 
 @pytest.fixture
@@ -89,6 +89,93 @@ def test_sem_coordenadas_levanta_not_implemented(tmp_path):
     sc[0]["campos"] = [c for c in sc[0]["campos"] if c["nome"] != "cartesianZ"]
     with pytest.raises(NotImplementedError):
         next(ler_scan_xyz(str(f), sc[0]))
+
+
+def _le_tudo(f, **kw):
+    """Concatena xyz e extras de `ler_scan` em todos os scans do arquivo."""
+    sc = listar_scans(str(f)); xs = []; ex = {}
+    for s in sc:
+        for B, e in ler_scan(str(f), s, bloco=1500, **kw):
+            xs.append(B)
+            for k, v in e.items(): ex.setdefault(k, []).append(v)
+    return np.concatenate(xs), {k: np.concatenate(v) for k, v in ex.items()}
+
+
+@pytest.mark.parametrize("largura", [11, 13, 23])
+def test_inteiro_empacotado_igual_ao_pacote_e57(tmp_path, largura):
+    """ScaledInteger de 11, 13 e 23 bits (valores que atravessam pacotes) bate com o pacote `e57`, o oraculo do formato."""
+    import e57
+    rng = np.random.default_rng(5)
+    a = rng.uniform(0, 2.0, (3000, 3)); b = rng.uniform(0, 2.0, (2500, 3))
+    f = tmp_path / "s.e57"
+    escreve_e57(f, [dict(nome="a", xyz=a), dict(nome="b", xyz=b)], extras=("cor",), coord_bits=largura)
+    sc = listar_scans(str(f))
+    X = np.concatenate([B for s in sc for B in ler_scan_xyz(str(f), s, bloco=1700)])
+    ref = e57.read_points(str(f)).points[:, :3]
+    assert X.shape == ref.shape and np.allclose(X, ref, atol=1e-9)
+
+
+def test_empacota_bits_continuo():
+    """Valores de 11 bits ficam colados: o 2o valor comeca no bit 11 do fluxo, no meio do 2o byte."""
+    assert _empacota_bits([0x7FF, 0x001], 11) == bytes([0xFF, 0x0F, 0x00])
+
+
+@pytest.mark.parametrize("w", [1, 3, 7, 9, 12, 14, 17, 31, 33, 53, 64])
+def test_decoder_qualquer_largura_em_pedacos(w):
+    """O decodificador devolve os mesmos inteiros quando os bytes chegam em pedacos de tamanho qualquer."""
+    from tls_mangue.e57_stream import _Decoder
+    v = np.random.default_rng(w).integers(0, 2 ** min(w, 63), 777, dtype=np.uint64)
+    dados = _empacota_bits(v, w); mx = 2 ** w - 1
+    d = _Decoder(dict(nome="x", tipo="Integer", precisao=None, minimo="0", maximo=str(mx), escala=None, deslocamento=None))
+    saida = [d(dados[a:a + 5]) for a in range(0, len(dados), 5)]
+    got = np.concatenate(saida)[:len(v)]            # o ultimo byte do fluxo e completado com zeros
+    assert len(got) == len(v) and np.array_equal(got, v.astype(np.float64))
+
+
+def test_decoder_campo_constante_nao_consome_bytes():
+    from tls_mangue.e57_stream import _Decoder
+    d = _Decoder(dict(nome="x", tipo="ScaledInteger", precisao=None, minimo="5", maximo="5", escala="0.5", deslocamento="1"))
+    assert d.const == 3.5 and d.w == 0
+
+
+def test_cor_0_255_lida(tmp_path):
+    a, _ = _verdade(); rgb = np.random.default_rng(1).integers(0, 256, (len(a), 3)).astype(np.uint8)
+    f = tmp_path / "s.e57"
+    escreve_e57(f, [dict(nome="a", xyz=a, rgb=rgb)], extras=("cor",))
+    sc = listar_scans(str(f))[0]
+    assert tem_cor(sc) and not tem_intensidade(sc)
+    X, ex = _le_tudo(f)
+    assert ex["rgb"].dtype == np.uint8 and np.array_equal(ex["rgb"], rgb) and "intensidade" not in ex
+
+
+def test_cor_float_0_1_e_cor16_escaladas(tmp_path):
+    """Review Focus 1: cor fora de 0..255 (Float 0..1, Integer 0..65535) volta em 0..255, sem ficar preta nem estourada."""
+    a, _ = _verdade(); rgb = np.random.default_rng(2).integers(0, 256, (len(a), 3)).astype(np.uint8)
+    for extra in ("cor_float", "cor16"):
+        f = tmp_path / f"{extra}.e57"
+        escreve_e57(f, [dict(nome="a", xyz=a, rgb=rgb)], extras=(extra,))
+        X, ex = _le_tudo(f)
+        assert ex["rgb"].dtype == np.uint8
+        assert np.abs(ex["rgb"].astype(int) - rgb.astype(int)).max() <= (1 if extra == "cor_float" else 0), extra
+
+
+def test_intensidade_float_vira_uint16(tmp_path):
+    a, _ = _verdade(); v = np.random.default_rng(4).uniform(0, 255, len(a))
+    f = tmp_path / "s.e57"
+    escreve_e57(f, [dict(nome="a", xyz=a, intensidade=v)], extras=("intensidade_float",))
+    assert tem_intensidade(listar_scans(str(f))[0])
+    X, ex = _le_tudo(f)
+    esperado = np.round(v.astype(np.float32) / 255 * 65535)
+    assert ex["intensidade"].dtype == np.uint16 and np.abs(ex["intensidade"].astype(float) - esperado).max() <= 1
+
+
+def test_xyz_igual_com_e_sem_atributos(tmp_path):
+    a, b = _verdade()
+    f = tmp_path / "s.e57"
+    escreve_e57(f, [dict(nome="a", xyz=a), dict(nome="b", xyz=b, pose=(1, 0, 0, 0, 10.0, 0, 0))], extras=("estado2bits", "intensidade", "cor"))
+    X1, ex1 = _le_tudo(f, atributos=True); X0, ex0 = _le_tudo(f, atributos=False)
+    assert np.array_equal(X1, X0) and set(ex1) == {"rgb", "intensidade"} and ex0 == {}
+    assert np.array_equal(X0, np.concatenate([B for s in listar_scans(str(f)) for B in ler_scan_xyz(str(f), s, bloco=1500)]))
 
 
 # ---- dados reais (ignorados sem MANGUE_BANCADA; nenhum dado entra no repositorio) ----

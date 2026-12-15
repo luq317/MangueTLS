@@ -180,7 +180,7 @@ def build_chains(xyz_n, p, seed=0):
 
 def _tilted_chains(chains, p):
     """Segunda passada (troncos inclinados): so com os circulos de cadeias que seriam descartadas por terem menos de
-    min_chain_slices fatias. Elos longos (salto horizontal ate slice_step*(1+falhas)*tan(max_lean_deg)+0.05), com
+    min_chain_slices fatias. Elos longos (salto horizontal ate slice_step*(1+falhas)*tan(min(max_lean_deg, tilt_link_max_deg))+0.05), com
     raio parecido e direcao coerente (dentro de ~15 graus da direcao corrente da cadeia, com 2+ pontos). So fica a
     cadeia que atinge min_chain_slices e tem inclinacao >= tilt_min_deg. As cadeias existentes nao sao alteradas."""
     circ = []
@@ -191,7 +191,7 @@ def _tilted_chains(chains, p):
                                           "rmse": ch["rmse"][i], "arc": ch["arc"][i]}))
     if len(circ) < p.min_chain_slices:
         return []
-    tan_max = math.tan(math.radians(p.max_lean_deg))
+    tan_max = math.tan(math.radians(min(p.max_lean_deg, p.tilt_link_max_deg)))
     new = []
     for h in sorted({round(c[0], 6) for c in circ}):
         cands = [c[1] for c in circ if round(c[0], 6) == h]

@@ -54,3 +54,20 @@ Depois, root_margin 0,30, max_lean_deg 60, tilt_min_deg 10 (novo padrão):
 | F3 | 46 | 43 | 0,9348 | 81 | 34 | 0,580 | 43 | 4,112 | +0,424 | 18 | 21 |
 | F2_2023 | 37 | 35 | 0,9459 | 95 | 58 | 0,390 | 26 | 5,017 | +2,113 | 42 | 8 |
 | F2_2024 | 50 | 38 | 0,7600 | 42 | 4 | 0,905 | 21 | 3,220 | -0,176 | 5 | 2 |
+
+## Desacoplando o elo da segunda passada (`tilt_link_max_deg`)
+
+Novo campo `tilt_link_max_deg = 40`: a segunda passada de cadeias inclinadas usa `min(max_lean_deg, tilt_link_max_deg)` no
+comprimento do elo; `max_lean_deg` continua sendo o filtro de aceitação.
+
+| Cenário | Recall | Precisão | FP | RMSE DAP | Viés DAP | TILT | multi | Portão |
+|---|---|---|---|---|---|---|---|---|
+| root_margin 0,30, lean 60, link 40, tilt 10 | 0,8315 | 0,615 | 104 | 4,054 | +0,916 | 87 | 35 | recall e RMSE passam; precisão 0,014 abaixo do lean 40 (limite de 0,01) |
+
+Por parcela (lean 60, link 40): H2 20/26, FP 5, RMSE 1,537; I2 17/25, FP 8, RMSE 4,973; F3 43/46, FP 33, RMSE 4,112;
+F2_2023 35/37, FP 54, RMSE 5,017; F2_2024 38/50, FP 4, RMSE 3,220.
+
+Decisão: a precisão cai mais de 0,01 em relação ao lean 40 (I2 ganha 2 FP e F2_2023 mais 4). O padrão fica em
+`max_lean_deg = 40`; 60° ainda não é suportado pelos dados. `tilt_link_max_deg` fica no motor para novos testes.
+Os testes de regressão aplicam `root_margin = 0,30`, `max_lean_deg = 40`, `tilt_min_deg = 10` sobre o `params_v3.json`
+(padrões atuais) e os números esperados foram recongelados com o cenário "lean 40" acima.

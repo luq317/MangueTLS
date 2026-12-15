@@ -10,6 +10,7 @@ mistura de leitores) ficam nos testes xfail no fim do arquivo, so como registro.
 """
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
@@ -21,13 +22,15 @@ pytestmark = [pytest.mark.dados_reais,
 
 # (recall das vivas, RMSE do DAP em cm, vivas, pareadas, n do DAP), medidos em macOS/Python 3.11.
 CANONICO = {
-    "H2": (0.76923, 1.83345, 26, 20, 18),
-    "I2": (0.64, 5.14459, 25, 16, 15),
-    "F3": (0.93478, 3.97434, 46, 43, 43),
-    "F2_2023": (0.94595, 4.90425, 37, 35, 26),
-    "F2_2024": (0.76, 3.13667, 50, 38, 21),
+    "H2": (0.76923, 1.537, 26, 20, 18),
+    "I2": (0.68, 4.864, 25, 17, 16),
+    "F3": (0.93478, 4.112, 46, 43, 43),
+    "F2_2023": (0.94595, 5.017, 37, 35, 26),
+    "F2_2024": (0.76, 3.220, 50, 38, 21),
 }
 PORTAO_RECALL, PORTAO_RMSE = 0.815, 4.4
+# Padroes do pacote 2 (params_v3 fixa root_margin=0.10 e nao tem tilt_min_deg): valores atuais de Params.
+NOVOS_PADROES = dict(root_margin=0.30, max_lean_deg=40.0, tilt_min_deg=10.0, tilt_link_max_deg=40.0)
 
 # Linha de base da Etapa 2 com o pacote `e57` (H2 coincide; F3 coincide so no recall: 3,0948 veio de Linux/Python 3.10).
 ESPERADO_ETAPA2 = {"H2": (0.7692, 2.5318), "F3": (0.9348, 3.0948)}
@@ -55,6 +58,7 @@ def _roda(parcela, avaliador, tmp_path, forca_pacote=False):
         io_clouds._read_e57_blocos = _sem_blocos
     try:
         params = Params.from_json(b / "scripts" / "etapa2" / "config" / "params_v3.json")
+        params = replace(params, **NOVOS_PADROES)  # params_v3 fixa root_margin 0,10; aqui valem os padroes novos
         pipeline.run(b / "dados" / parcela / f"{parcela}.e57", tmp_path, plot_id=parcela,
                      polygon=b / "referencias" / parcela / "poligono.csv", params=params, seed=0,
                      write_cloud=False, verbose=False, relatorio=False)

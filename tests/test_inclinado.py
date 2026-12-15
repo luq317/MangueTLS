@@ -46,9 +46,11 @@ def test_tronco_vertical_igual():
     assert abs(a[0]["dbh_cm"] - b[0]["dbh_cm"]) < 1e-9
 
 
-def test_aceita_ate_60():
-    assert len(_mede(50)) == 1
-    assert len(_mede(70)) == 0
+def test_aceita_ate_limite_de_inclinacao():
+    assert len(_mede(35)) == 1
+    assert len(_mede(50)) == 0
+    assert len(_mede(50, max_lean_deg=60.0, tilt_link_max_deg=60.0)) == 1
+    assert len(_mede(70, max_lean_deg=60.0, tilt_link_max_deg=60.0)) == 0
 
 
 def test_root_margin_030():
@@ -78,3 +80,18 @@ def test_vertical_campos_do_eixo_e_altura_igual():
 def test_altura_de_medicao_ao_longo_do_eixo_30():
     s = _mede(30)[0]
     assert abs(s["dbh_height_m"] - 1.3) < 1e-6
+
+
+def _cadeias_curtas(lean_deg, n=6, step=0.25):
+    d = step * math.tan(math.radians(lean_deg))
+    return [{"z": [0.5 + i * step], "x": [i * d], "y": [0.0], "r": [0.15], "rmse": [0.005], "arc": [200.0], "miss": 0}
+            for i in range(n)]
+
+
+def test_segunda_passada_usa_limite_do_elo():
+    from tls_mangue.stems import _tilted_chains
+    cad = _cadeias_curtas(50)
+    # elo de 50 graus: so liga se o limite do elo (min(max_lean_deg, tilt_link_max_deg)) for >= 50
+    assert len(_tilted_chains(cad, Params(max_lean_deg=60.0, tilt_link_max_deg=40.0))) == 0
+    assert len(_tilted_chains(cad, Params(max_lean_deg=60.0, tilt_link_max_deg=60.0))) == 1
+    assert len(_tilted_chains(cad, Params(max_lean_deg=40.0, tilt_link_max_deg=60.0))) == 0

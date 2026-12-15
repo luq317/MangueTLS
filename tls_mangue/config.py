@@ -43,7 +43,8 @@ class Params:
     link_dist: float = 0.15         # m. Deslocamento horizontal maximo entre fatias
     max_gap_slices: int = 2         # fatias consecutivas sem circulo toleradas
     min_chain_slices: int = 6       # fatias minimas por fuste
-    max_lean_deg: float = 60.0      # inclinacao maxima do eixo
+    max_lean_deg: float = 40.0      # inclinacao maxima do eixo (60 ainda nao e suportado pelos dados: ver docs/VALIDACAO_PACOTES.md)
+    tilt_link_max_deg: float = 40.0  # graus. Limite do elo da 2a passada de cadeias inclinadas: usa min(max_lean_deg, este); max_lean_deg segue como filtro de aceitacao
     tilt_min_deg: float = 10.0      # graus. A partir daqui o DAP e medido perpendicular ao eixo (abaixo: horizontal, como antes)
     root_attach_margin: float = 0.12  # m. Margem para considerar que uma cadeia encosta no tronco
     root_radius_ratio: float = 1.5  # o tronco precisa ter raio >= esta razao x o da cadeia candidata a raiz

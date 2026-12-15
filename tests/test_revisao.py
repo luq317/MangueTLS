@@ -398,11 +398,13 @@ def test_indicadores_qualidade(cli):
 
 
 # ---------- tronco inclinado (pacote 2) ----------
-def _sessao_inclinada(lean=30):
+def _sessao_inclinada(lean=30, **kw):
     from mangue_app.sessao import Sessao
     from tls_mangue.stems import detect_stems
     from tests.test_inclinado import _tronco
     s = Sessao()
+    for k, v in kw.items():
+        setattr(s.p, k, v)
     s.xyz_n = _tronco(lean)
     st, _ = detect_stems(s.xyz_n, s.p)
     assert len(st) == 1
@@ -450,7 +452,7 @@ def test_restaura_sem_campos_novos():
 
 
 def test_remedir_inclinado_50_duas_vezes():
-    s = _sessao_inclinada(50)
+    s = _sessao_inclinada(50, max_lean_deg=60.0, tilt_link_max_deg=60.0)
     assert s.stems[0]["lean_deg"] >= 45
     r1 = s.remedir(1, 1.3)
     assert r1 is not None and abs(r1["dbh"] - 30.0) <= 1.5

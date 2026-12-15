@@ -3,7 +3,8 @@
 
 Fluxo: abrir (voxel 0,02) -> recorte pelo poligono de referencia (UTM) -> solo -> detectar -> exportar, sem correcoes
 manuais, com o padrao do app (ground_regional_tol = 0,6). Avaliacao: avalia_unico.py da Etapa 2 (pareamento 0,4 m).
-Numeros congelados em 10/12/2026 (macOS, Python 3.11); espelham Bancada/etapa3/baseline_app.md.
+Numeros congelados em 15/12/2026 (macOS, Python 3.11) com os padroes do pacote 2 (root_margin 0,30, tilt_min_deg 10,
+max_lean_deg 40; o app usa Params padrao); antes (10/12): ver Bancada/etapa3/baseline_app.md.
 Portao agregado: recall >= 0,815 e RMSE de DAP <= 4,4 cm, avaliado pela MEDIA de 3 sementes do RANSAC (0, 1, 2),
 decisao do Lucas em 10/12/2026: o recall da I2 oscila com a semente (ver Bancada/etapa3/diagnostico_i2.md) e a semente 0
 sozinha (recall 0,810, 149/184) reprova por 1 arvore. Esperado: recall medio ~0,824, RMSE ~3,82 cm.
@@ -23,11 +24,11 @@ pytestmark = [pytest.mark.dados_reais,
 
 # (recall das vivas, RMSE do DAP em cm, vivas, pareadas, n do DAP, FP)
 APP = {
-    "F2_2023": (0.91892, 5.27076, 37, 34, 26, 44),
-    "F2_2024": (0.78000, 2.81323, 50, 39, 21, 6),
-    "H2": (0.76923, 1.42292, 26, 20, 19, 6),
-    "I2": (0.52000, 4.65170, 25, 13, 12, 5),
-    "F3": (0.93478, 2.95359, 46, 43, 43, 27),
+    "F2_2023": (0.94595, 4.81192, 37, 35, 26, 46),
+    "F2_2024": (0.76000, 2.80604, 50, 38, 21, 7),
+    "H2": (0.76923, 1.91638, 26, 20, 19, 6),
+    "I2": (0.52000, 4.50473, 25, 13, 12, 5),
+    "F3": (0.93478, 3.04767, 46, 43, 43, 27),
 }
 PORTAO_RECALL, PORTAO_RMSE = 0.815, 4.4
 

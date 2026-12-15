@@ -391,3 +391,12 @@ def test_remedir_adicionar_desfazer(nuvem, tmp_path):
     assert cli.post("/api/desfazer").status_code == 200  # o recorte tambem e um passo (Tarefa 5)
     r = cli.post("/api/desfazer")
     assert r.status_code == 409 and "nada" in r.json()["erro"].lower()
+
+
+def test_arquivos_da_tela_revalidam_sempre():
+    cli = TestClient(criar_app())
+    for caminho in ("/", "/vista.js"):
+        r = cli.get(caminho)
+        assert r.status_code == 200
+        assert r.headers["cache-control"] == "no-cache"
+    assert "cache-control" not in cli.get("/api/inicio").headers

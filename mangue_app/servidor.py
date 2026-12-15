@@ -736,5 +736,12 @@ def criar_app(projetos=None, nuvem_inicial=None):
         return dict(pasta=str(base), projetos=lista)
 
     if WEB.exists():
-        app.mount("/", StaticFiles(directory=str(WEB), html=True), name="web")
+        class TelaSemCache(StaticFiles):
+            """Arquivos da tela: o navegador revalida sempre (ETag continua valendo), para uma atualização não misturar versões."""
+            async def get_response(self, path, scope):
+                resp = await super().get_response(path, scope)
+                resp.headers["Cache-Control"] = "no-cache"
+                return resp
+
+        app.mount("/", TelaSemCache(directory=str(WEB), html=True), name="web")
     return app

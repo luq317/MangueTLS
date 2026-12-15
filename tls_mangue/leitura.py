@@ -79,7 +79,49 @@ def _ler_e57_pacote(p, thin, camadas, motivo):
     return Nuvem(local, origem, None, None, {"leitor": "e57_pacote", "camadas": None})
 
 
-def ler_nuvem(path, thin, camadas=None, progresso=None):
+def _xyz_bloco(pts):
+    return np.column_stack([np.asarray(pts.x), np.asarray(pts.y), np.asarray(pts.z)]).astype(np.float64)
+
+
+def _ler_las_blocos(p, thin, bloco, progresso):
+    """LAS/LAZ em blocos, sem segurar o arquivo inteiro. Identico a read_cloud -> origem = minimo -> float32 -> thin_voxel.
+    Hoje loc.min(0) e exatamente 0 (loc = raw - min), entao a grade de voxel parte de zero; aqui o minimo e achado na 1a passada
+    e cada bloco ja usa origin=0 sobre (xyz64 - origem).astype(float32), o que da a mesma grade e os mesmos primeiros pontos."""
+    import laspy
+    zero = np.zeros(3, dtype=np.float32)
+    fmt = lambda f, m: progresso(min(f, 1.0), m) if progresso is not None else None
+    with laspy.open(str(p)) as f:
+        total = int(f.header.point_count) or 1
+        com_cor = all(d in f.header.point_format.dimension_names for d in ("red", "green", "blue"))
+        origem = np.full(3, np.inf); cmax = 0; lidos = 0
+        for pts in f.chunk_iterator(bloco):           # 1a passada: minimo (float64) e maximo da cor, para o arquivo todo
+            origem = np.minimum(origem, _xyz_bloco(pts).min(axis=0))
+            if com_cor:
+                cmax = max(cmax, int(pts.red.max()), int(pts.green.max()), int(pts.blue.max()))
+            lidos += len(pts)
+            fmt(0.3 * lidos / total, "Lendo o arquivo (medindo)")
+        f.seek(0)
+        loc, rgb, inten = [], [], []; lidos = 0
+        for pts in f.chunk_iterator(bloco):           # 2a passada: reduz cada bloco
+            l32 = (_xyz_bloco(pts) - origem).astype(np.float32)
+            idx = thin_voxel_idx(l32, thin, zero) if thin else slice(None)
+            loc.append(l32[idx])
+            if com_cor:
+                rgb.append(np.column_stack([np.asarray(pts.red), np.asarray(pts.green), np.asarray(pts.blue)])[idx])
+            inten.append(np.asarray(pts.intensity)[idx])
+            lidos += len(pts)
+            fmt(0.3 + 0.7 * lidos / total, "Lendo o arquivo")
+    loc = np.concatenate(loc)
+    idx = thin_voxel_idx(loc, thin, zero) if thin else slice(None)
+    rgb_ = None
+    if com_cor:
+        rgb_ = np.concatenate(rgb)[idx]
+        rgb_ = (rgb_ >> 8 if cmax > 255 else rgb_).astype(np.uint8)   # escala decidida pelo arquivo todo, nao por bloco
+    return Nuvem(loc[idx], origem, rgb_, np.concatenate(inten)[idx].astype(np.uint16),
+                 {"leitor": "las_blocos", "camadas": None})
+
+
+def ler_nuvem(path, thin, camadas=None, progresso=None, _bloco=5_000_000):
     """Le a nuvem e devolve uma Nuvem reduzida a 1 ponto por voxel de `thin` metros.
     camadas: indices dos scans do E57 (None = escolha automatica). progresso(fracao 0..1, mensagem)."""
     p = pathlib.Path(path)
@@ -97,7 +139,9 @@ def ler_nuvem(path, thin, camadas=None, progresso=None):
         except Exception as e:
             return _ler_e57_pacote(p, thin, camadas, f"{type(e).__name__}: {e}")
     if ext in (".las", ".laz"):
-        raise NotImplementedError("LAS/LAZ entra na Tarefa 4")
+        if camadas is not None:
+            raise ValueError("Arquivos LAS/LAZ não têm camadas para escolher.")
+        return _ler_las_blocos(p, thin, _bloco, progresso)
     info = {}
     raw = read_cloud(str(p), thin=None, info=info)
     local, origem = _local(raw); del raw

@@ -128,9 +128,76 @@ def test_texto_identico_ao_leitor_atual(tmp_path):
     assert n.info["leitor"] == "texto" and n.info["camadas"] is None
 
 
-def test_las_ainda_nao(tmp_path):
-    with pytest.raises(NotImplementedError):
-        ler_nuvem(str(tmp_path / "x.las"), .02)
+def _grava_las(arq, xyz, formato, rgb=None, intensidade=None):
+    import laspy
+    h = laspy.LasHeader(version="1.4", point_format=formato)
+    h.scales = [0.001] * 3
+    h.offsets = np.floor(xyz.min(axis=0))
+    las = laspy.LasData(h)
+    las.x, las.y, las.z = xyz[:, 0], xyz[:, 1], xyz[:, 2]
+    if rgb is not None:
+        las.red, las.green, las.blue = rgb[:, 0], rgb[:, 1], rgb[:, 2]
+    if intensidade is not None:
+        las.intensity = intensidade
+    las.write(str(arq))
+
+
+@pytest.mark.parametrize("ext", ["las", "laz"])
+def test_las_identico_ao_leitor_atual(tmp_path, ext):
+    rng = np.random.default_rng(10)
+    n = 20_000
+    xyz = rng.uniform(0, 5, (n, 3)) + [300000.0, 9000000.0, 2.0]
+    rgb = rng.integers(0, 65536, (n, 3)).astype(np.uint16)
+    f = tmp_path / f"s.{ext}"
+    _grava_las(f, xyz, 7, rgb=rgb, intensidade=rng.integers(0, 65536, n).astype(np.uint16))
+    loc, origin = _ler_antigo(str(f), .02)
+    nu = ler_nuvem(str(f), .02, _bloco=3000)
+    assert np.array_equal(nu.local, loc) and nu.local.dtype == np.float32
+    assert np.array_equal(nu.origem, origin)
+    assert nu.info == {"leitor": "las_blocos", "camadas": None}
+
+
+def test_las_cor_e_intensidade(tmp_path):
+    ijk = np.unique(np.random.default_rng(11).integers(0, 40, (3000, 3)), axis=0)
+    ijk = np.vstack([ijk, ijk])
+    xyz = ijk * 0.1 + [500.0, 7000.0, 3.0]
+    rgb16 = ((ijk * 1500 + 300) % 65536).astype(np.uint16)
+    inten = ((ijk[:, 0] * 977 + ijk[:, 1] * 31 + ijk[:, 2]) % 65536).astype(np.uint16)
+    f = tmp_path / "c.las"
+    _grava_las(f, xyz, 7, rgb=rgb16, intensidade=inten)
+    nu = ler_nuvem(str(f), .02, _bloco=1000)
+    assert len(nu.local) == len(ijk) // 2
+    pos = np.rint((nu.local.astype(np.float64) + nu.origem - [500.0, 7000.0, 3.0]) / 0.1).astype(int)
+    assert nu.rgb.dtype == np.uint8 and nu.intensidade.dtype == np.uint16
+    assert np.array_equal(nu.rgb, (((pos * 1500 + 300) % 65536) >> 8).astype(np.uint8))
+    assert np.array_equal(nu.intensidade, ((pos[:, 0] * 977 + pos[:, 1] * 31 + pos[:, 2]) % 65536).astype(np.uint16))
+
+
+def test_las_escala_da_cor_vale_para_o_arquivo_todo(tmp_path):
+    ijk = np.unique(np.random.default_rng(12).integers(0, 30, (2000, 3)), axis=0)
+    xyz = ijk * 0.1 + [10.0, 20.0, 1.0]
+    rgb = np.full((len(ijk), 3), 200, np.uint16)       # primeiro bloco: tudo <= 255
+    rgb[-100:] = 40000                                  # ultimo bloco: 16 bits
+    f = tmp_path / "m.las"
+    _grava_las(f, xyz, 7, rgb=rgb)
+    nu = ler_nuvem(str(f), .02, _bloco=500)
+    assert set(np.unique(nu.rgb)) == {200 >> 8, 40000 >> 8}
+
+
+def test_las_sem_cor(tmp_path):
+    rng = np.random.default_rng(13)
+    xyz = rng.uniform(0, 3, (2000, 3))
+    f = tmp_path / "p1.las"
+    _grava_las(f, xyz, 1, intensidade=rng.integers(0, 65536, 2000).astype(np.uint16))
+    nu = ler_nuvem(str(f), .02)
+    assert nu.rgb is None and nu.intensidade is not None and len(nu.intensidade) == len(nu.local)
+
+
+def test_las_nao_tem_camadas(tmp_path):
+    f = tmp_path / "x.las"
+    _grava_las(f, np.random.default_rng(14).uniform(0, 3, (100, 3)), 1)
+    with pytest.raises(ValueError, match="camadas"):
+        ler_nuvem(str(f), .02, camadas=[0])
 
 
 def test_queda_para_pacote_em_qualquer_falha_dos_blocos(tmp_path, monkeypatch, caplog):

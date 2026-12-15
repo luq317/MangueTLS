@@ -1,17 +1,20 @@
 """Sessao: estado da parcela, recorte, solo, troncos, medicao manual, resumo e desfazer (sem interface).
 Logica movida da antiga classe Parcela (mangue_viewer/engine.py) sem mudar os algoritmos nem as chamadas ao motor tls_mangue;
 saiu so o que dependia de Qt. Acrescentados: desfazer(), estado serializavel (projeto) e avisos de progresso."""
-import copy, math, time, json
+import copy, logging, math, time, json
 from pathlib import Path
 import numpy as np
 import pandas as pd
 from matplotlib.path import Path as MplPath
 
+from .registro import Cronometro, interpreta_linha
 from tls_mangue.config import Params
 from tls_mangue.io_clouds import read_cloud, thin_voxel
 from tls_mangue.preprocess import preprocess
 from tls_mangue.ground import build_dtm, normalize_height
 from tls_mangue.stems import detect_stems, _stem_height
+
+log = logging.getLogger("mangue_app")
 
 SPECIES = ["?", "Rh", "Av", "Lg"]
 CONDS = ["?", "v", "m"]  # ? = nao classificado, v = viva, m = morta
@@ -142,44 +145,66 @@ class Sessao:
         self.solo_pendente = False  # True depois de reabrir um projeto: xyz_n e o MDT ainda nao foram refeitos
 
     # ---------- 1. carregar ----------
-    def carregar(self, path, thin=0.02, n_tela=3_000_000, cache=None):
+    def carregar(self, path, thin=0.02, n_tela=3_000_000, cache=None, progress=None):
         """cache: arquivo .npz da nuvem reduzida (do projeto). Se existir, e usado; se nao, a leitura o cria."""
         self.path = str(path)
         if cache is not None and Path(cache).exists():
             with np.load(cache) as z:
                 loc, origin = np.array(z["loc"]), np.array(z["origin"])
         else:
-            loc, origin = self._ler_em_processo(path, thin, cache)
+            loc, origin = self._ler_em_processo(path, thin, cache, progress=progress)
         self.origin = origin
         self.estacoes = self._estacoes_locais(path, origin)
         self.raw = loc
-        self.disp = self._subamostra(self.raw, n_tela)
+        with Cronometro("subamostra_tela", {}):
+            self.disp = self._subamostra(self.raw, n_tela)
         c = self.raw[:, :2]
         self.crop = dict(cx=float((c[:, 0].min() + c[:, 0].max()) / 2), cy=float((c[:, 1].min() + c[:, 1].max()) / 2), w=15.0, h=15.0, ang=0.0)
         return dict(n=len(self.raw), n_tela=len(self.disp), extent=(self.raw.max(0) - self.raw.min(0)).tolist())
 
     @staticmethod
-    def _ler_em_processo(path, thin, cache=None):
+    def _ler_em_processo(path, thin, cache=None, progress=None):
         """Le e reduz a nuvem num subprocesso (o servidor nao congela). Retorna (xyz float32 local, origem float64).
-        Com cache (caminho .npz do projeto) o resultado fica gravado la; sem cache usa uma pasta temporaria."""
-        import subprocess, sys, tempfile, os
+        Com cache (caminho .npz do projeto) o resultado fica gravado la; sem cache usa uma pasta temporaria.
+        O leitor avisa progresso, tempos e nome do leitor por linhas no stdout (ver registro.interpreta_linha)."""
+        import subprocess, sys, tempfile, os, time
         raiz = str(Path(__file__).resolve().parent.parent)  # pasta que contem mangue_app e tls_mangue
+        progress = progress or (lambda f, msg="": None)
         with tempfile.TemporaryDirectory() as tmp:
             dst = os.path.join(tmp, "nuvem.npz")
             env = dict(os.environ); env["PYTHONPATH"] = raiz + os.pathsep + env.get("PYTHONPATH", "")
             kw = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # sem janela de console no Windows
-            r = subprocess.run([sys.executable, "-m", "mangue_app.leitor", str(path), dst, str(thin)], cwd=raiz, env=env,
-                               capture_output=True, text=True, **kw)
-            if r.returncode != 0 or not os.path.exists(dst):
-                msg = (r.stderr or "").strip().splitlines()
-                raise ErroSessao("Falha ao ler a nuvem: " + (msg[-1] if msg else f"codigo {r.returncode}. Pode faltar memoria."), 422)
-            with np.load(dst) as z:  # fecha o arquivo antes de apagar a pasta temporaria (o Windows nao apaga arquivo aberto)
-                loc, origin = np.array(z["loc"]), np.array(z["origin"])
+            t0 = time.perf_counter()
+            # stderr junto do stdout: um pipe so, lido ate o fim (nenhum dos dois enche e trava o leitor)
+            proc = subprocess.Popen([sys.executable, "-m", "mangue_app.leitor", str(path), dst, str(thin)], cwd=raiz, env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **kw)
+            outras = []
+            for linha in proc.stdout:
+                ev = interpreta_linha(linha)
+                if ev is None:
+                    if linha.strip():
+                        outras.append(linha.strip())
+                        log.debug("leitor: %s", linha.strip())
+                elif ev[0] == "progresso":
+                    progress(0.05 + 0.85 * min(max(ev[1], 0.0), 1.0), ev[2])
+                elif ev[0] == "tempo":
+                    log.info("tempo etapa=%s s=%.2f", ev[1], ev[2])
+                elif ev[0] == "leitor":
+                    log.info("leitura leitor=%s", ev[1])
+            proc.stdout.close()
+            codigo = proc.wait()
+            log.info("tempo etapa=subprocesso_leitor s=%.2f", time.perf_counter() - t0)
+            if codigo != 0 or not os.path.exists(dst):
+                raise ErroSessao("Falha ao ler a nuvem: " + (outras[-1] if outras else f"codigo {codigo}. Pode faltar memoria."), 422)
+            with Cronometro("carregar_npz", {}):
+                with np.load(dst) as z:  # fecha o arquivo antes de apagar a pasta temporaria (o Windows nao apaga arquivo aberto)
+                    loc, origin = np.array(z["loc"]), np.array(z["origin"])
             if cache is not None:  # grava no projeto de forma atomica (arquivo parcial nunca vira cache)
                 Path(cache).parent.mkdir(parents=True, exist_ok=True)
                 parcial = str(cache) + ".parcial.npz"
-                np.savez(parcial, loc=loc, origin=origin)
-                os.replace(parcial, str(cache))
+                with Cronometro("gravar_cache", {}):
+                    np.savez(parcial, loc=loc, origin=origin)
+                    os.replace(parcial, str(cache))
         return loc, origin
 
     @staticmethod

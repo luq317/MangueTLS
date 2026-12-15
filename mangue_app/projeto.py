@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .registro import liga_arquivo
 from .sessao import Sessao, ErroSessao
 
 ARQ_PARAMETROS = "parametros.json"
@@ -172,6 +173,7 @@ class Projeto:
         progress = progress or (lambda f, msg="": None)
         self._bloquear()
         try:
+            liga_arquivo(self.pasta)
             nuvem = Path(nuvem)
             if not nuvem.exists():
                 raise ErroSessao(f"Arquivo da nuvem nao encontrado: {nuvem}", 404)
@@ -182,7 +184,7 @@ class Projeto:
             if not reaproveita and cache.exists():
                 cache.unlink()  # outra nuvem ou outro voxel: o cache nao vale
             progress(0.05, "Abrindo a nuvem do cache do projeto" if reaproveita else "Lendo e reduzindo a nuvem (pode demorar alguns minutos)")
-            info = self.sessao.carregar(nuvem, thin=self.voxel, cache=cache)
+            info = self.sessao.carregar(nuvem, thin=self.voxel, cache=cache, progress=progress)
             progress(0.9, "Restaurando o projeto" if reaproveita else "Salvando o projeto")
             if reaproveita:
                 self._restaurar(antigo)

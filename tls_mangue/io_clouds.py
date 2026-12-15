@@ -15,7 +15,7 @@ def thin_voxel(xyz, size, origin=None):
     return xyz[np.sort(idx)]
 
 
-def _read_e57_blocos(p, thin, deslocamento_grade=None):
+def _read_e57_blocos(p, thin, deslocamento_grade=None, progresso=None):
     from .e57_stream import listar_scans, escolher_scans, ler_scan_xyz, limite_minimo
     scans = listar_scans(str(p)); sel = escolher_scans(scans)
     if len(sel) < len(scans):
@@ -26,8 +26,12 @@ def _read_e57_blocos(p, thin, deslocamento_grade=None):
     if deslocamento_grade is not None:       # so para estudar a sensibilidade a grade
         origem = origem + np.asarray(deslocamento_grade, dtype=np.float64)
     partes = []
+    total = sum(int(scans[i].get("n") or 0) for i in sel); lidos = 0
     for i in sel:
         for B in ler_scan_xyz(str(p), scans[i]):
+            lidos += len(B)
+            if progresso is not None and total:
+                progresso(min(lidos / total, 1.0))   # fracao dos pontos ja lidos (0..1)
             B = B[np.isfinite(B).all(axis=1)]
             if not len(B):
                 continue
@@ -40,21 +44,28 @@ def _read_e57_blocos(p, thin, deslocamento_grade=None):
     return pts.astype(np.float64) + origem
 
 
-def read_cloud(path, thin=None, deslocamento_grade=None):
+def read_cloud(path, thin=None, deslocamento_grade=None, progresso=None, info=None):
     """Le LAS/LAZ (laspy), E57 (pacote e57) ou texto XYZ/PTS/CSV (3 primeiras colunas = x y z).
     Retorna array (N,3) float64. thin = tamanho de voxel (m) para reduzir ja na leitura (util em E57 grandes).
-    deslocamento_grade: (x, y, z) em m somado a origem da grade de voxel do leitor em blocos de E57 (padrao: nenhum)."""
+    deslocamento_grade: (x, y, z) em m somado a origem da grade de voxel do leitor em blocos de E57 (padrao: nenhum).
+    progresso: funcao opcional f(fracao 0..1) chamada a cada bloco lido de E57. info: dict opcional que recebe
+    info["leitor"] com o nome do leitor usado (e57_blocos, e57_pacote, las, texto)."""
+    info = info if info is not None else {}
     p = pathlib.Path(path)
     ext = p.suffix.lower()
     if ext in (".las", ".laz"):
         import laspy
+        info["leitor"] = "las"
         las = laspy.read(str(p))
         return np.column_stack([np.asarray(las.x), np.asarray(las.y), np.asarray(las.z)]).astype(np.float64)
     if ext == ".e57":
         try:  # leitura em blocos: nao carrega o arquivo inteiro e le so o scan principal (exportacoes do CloudCompare repetem a nuvem em varios scans)
-            return _read_e57_blocos(p, thin, deslocamento_grade)
+            pts = _read_e57_blocos(p, thin, deslocamento_grade, progresso)
+            info["leitor"] = "e57_blocos"
+            return pts
         except Exception as e:
             print(f"[io] leitura em blocos nao se aplica ({type(e).__name__}: {e}); usando o pacote e57", flush=True)
+        info["leitor"] = "e57_pacote"
         import e57  # pip install e57 (leitor em Rust, sem compilar). Pontos de todos os scans, ja com a pose de cada scan.
         pts = np.asarray(e57.read_points(str(p)).points)[:, :3].astype(np.float32)
         pts = pts[np.isfinite(pts).all(axis=1)]
@@ -62,6 +73,7 @@ def read_cloud(path, thin=None, deslocamento_grade=None):
             pts = thin_voxel(pts, thin)
         return pts.astype(np.float64)
     if ext in (".xyz", ".pts", ".txt", ".csv"):
+        info["leitor"] = "texto"
         with open(p, encoding="utf-8", errors="ignore") as f:
             first = f.readline().strip()
             second = f.readline().strip()

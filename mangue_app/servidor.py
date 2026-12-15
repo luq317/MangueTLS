@@ -159,6 +159,11 @@ class AbrirIn(BaseModel):
     voxel: float = Field(0.02, gt=0.0, le=0.5)
 
 
+class RegistroIn(BaseModel):
+    evento: str = Field(max_length=80)
+    segundos: float
+
+
 class RecorteIn(BaseModel):
     cx: Optional[float] = None
     cy: Optional[float] = None
@@ -401,6 +406,12 @@ def criar_app(projetos=None, nuvem_inicial=None):
         return _empacota(s, xyz, _valores(s, xyz, modo, (float(s.raw[:, 2].min()), float(s.raw[:, 2].max()))), modo, int(m.sum()), n)
 
     # ---- recorte
+    @app.post("/api/registro", status_code=204)
+    def registro(dados: RegistroIn):
+        """Tempos medidos no navegador (ex.: amostra_na_tela) vao para o log.txt do projeto."""
+        log.info("cliente evento=%s s=%.2f", dados.evento, dados.segundos)
+        return Response(status_code=204)
+
     @app.post("/api/recorte")
     def recorte(d: RecorteIn, request: Request):
         estado.exige_livre()

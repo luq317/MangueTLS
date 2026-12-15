@@ -64,7 +64,7 @@ export function monta(ctx) {
     btn.disabled = true; prog.hidden = false; prog.value = 0; msg.textContent = "Iniciando…";
     try {
       const { tarefa } = await api.solo();
-      const r = await api.tarefa(tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.mensagem || ""; });
+      const r = await api.tarefa(tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.texto; });
       estado.solo = true; estado.resultadoSolo = r;
       desenhaMdt(r.mdt); mostra(r);
       if (r.aviso) avisa(r.aviso, "aviso"); else avisa("Solo pronto.", "ok");

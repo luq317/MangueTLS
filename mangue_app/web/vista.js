@@ -2,18 +2,21 @@
 import * as THREE from "./vendor/three.module.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 
-const MODOS = { altura: 0, altura_norm: 0, arvore: 1, classe: 2, fixa: 3 };  // altura_norm usa a mesma rampa de cor (o servidor entrega o valor)
+const MODOS = { altura: 0, altura_norm: 0, arvore: 1, classe: 2, fixa: 3, rgb: 4, intensidade: 5 };  // altura_norm usa a mesma rampa de cor (o servidor entrega o valor)
 
 const VERT = `
 attribute float valor;
+attribute vec3 cor;   // so no modo rgb; sem ela o atributo fica em zero
 uniform float uTamanho;
 uniform float uZmin;
 uniform float uZmax;
 uniform vec4 uRect;      // x0 y0 x1 y1 (local): pontos da amostra dentro dele ficam escondidos
 uniform float uRectOn;
 varying float vValor;
+varying vec3 vCor;
 void main() {
   vValor = valor;
+  vCor = cor;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = uTamanho;
@@ -27,6 +30,7 @@ precision mediump float;
 uniform float uModo;
 uniform vec3 uCor;
 varying float vValor;
+varying vec3 vCor;
 vec3 rampa(float t) {
   // azul -> ciano -> verde -> amarelo -> vermelho
   t = clamp(t, 0.0, 1.0) * 4.0;
@@ -57,7 +61,9 @@ void main() {
     else if (c < 2.5) cor = vec3(0.25, 0.75, 0.30);   // folhas e galhos
     else if (c < 3.5) cor = vec3(0.95, 0.55, 0.10);   // tronco
     else cor = vec3(0.65, 0.35, 0.85);                // raiz
-  } else cor = uCor;
+  } else if (uModo < 3.5) cor = uCor;
+  else if (uModo < 4.5) cor = vCor;
+  else cor = vec3(clamp(vValor / 255.0, 0.0, 1.0));
   gl_FragColor = vec4(cor, 1.0);
 }`;
 
@@ -147,7 +153,7 @@ export function criaVista(container, opc = {}) {
     THREE, camera, controles: ctl, renderer, canvas, estado,
     renderiza, pedeQuadro: () => { sujo = true; },
 
-    // dados: {xyz: Float32Array, valor?: Uint8Array, cor?: [r,g,b] (0-1), tamanho?: px, escondeRect?: bool, ignoraClip?: bool}
+    // dados: {xyz: Float32Array, valor?: Uint8Array, rgb?: Uint8Array (n*3), cor?: [r,g,b] (0-1), tamanho?: px, escondeRect?: bool, ignoraClip?: bool}
     adicionaCamada(nome, dados) {
       cena.removeCamada(nome);
       const g = new THREE.BufferGeometry();
@@ -155,6 +161,7 @@ export function criaVista(container, opc = {}) {
       const n = dados.xyz.length / 3;
       const valor = dados.valor || new Uint8Array(n);
       g.setAttribute("valor", new THREE.BufferAttribute(valor, 1, false));
+      if (dados.rgb) g.setAttribute("cor", new THREE.BufferAttribute(dados.rgb, 3, true));
       const pts = new THREE.Points(g, material({ cor: dados.cor, tamanho: dados.tamanho && dados.tamanho * pixelRatio }));
       pts.frustumCulled = false;
       cena3.add(pts);
@@ -270,16 +277,17 @@ export function criaVista(container, opc = {}) {
   let melhorC = null;
 
   // ---------------------------------------------------------------- carga da nuvem
-  let amostraCab = null;
+  let amostraCab = null, amostraSoRecorte = false;
   let sinalAmostra = null, sinalRegiao = null, temporizador = null;
-  const modosServidor = ["altura", "altura_norm", "arvore", "classe"];
+  const modosServidor = ["altura", "altura_norm", "arvore", "classe", "rgb", "intensidade"];
 
-  cena.carregaAmostra = async function (n = 3000000, reenquadra = true) {
+  cena.carregaAmostra = async function (n = 3000000, reenquadra = true, { soRecorte = false } = {}) {
     if (sinalAmostra) sinalAmostra.abort();
     sinalAmostra = new AbortController();
     cena.removeCamada("regiao");
+    amostraSoRecorte = soRecorte;
     const modo = estado.modo;
-    const r = await api.amostra(n, modo, sinalAmostra.signal);
+    const r = await api.amostra(n, modo, sinalAmostra.signal, soRecorte);
     amostraCab = r.cab;
     cena.adicionaCamada("amostra", r);
     estado.extent = r.cab.extent;
@@ -297,7 +305,7 @@ export function criaVista(container, opc = {}) {
     estado.modo = modo;
     if (!camadas.has("amostra")) { aplicaUniformes(); return; }
     try {
-      await cena.carregaAmostra(3000000, false);
+      await cena.carregaAmostra(3000000, false, { soRecorte: amostraSoRecorte });
     } catch (e) {
       estado.modo = ant;
       aplicaUniformes();

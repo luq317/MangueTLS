@@ -452,7 +452,7 @@ export async function monta(ctx) {
     const prog = q("#arv-prog"), msg = q("#arv-msg");
     prog.hidden = false; prog.value = 0;
     q("#arv-det").disabled = true;
-    const espera = async (r) => api.tarefa(r.tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.mensagem || ""; });
+    const espera = async (r) => api.tarefa(r.tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.texto; });
     try {
       if (reprocessa || !estado.solo) { await espera(await api.solo()); estado.solo = true; }
       let det;

@@ -77,14 +77,9 @@ function montaBarraPassos() {
 
 // ---------------------------------------------------------------- controles da vista
 function montaControlesVista() {
-  const avisosModo = {
-    rgb: "A cor real ainda não está disponível: a nuvem reduzida guarda só as posições (x, y, z).",
-    intensidade: "A intensidade ainda não está disponível: a nuvem reduzida guarda só as posições (x, y, z).",
-  };
   document.querySelectorAll("#g-cor button").forEach((b) => {
     b.addEventListener("click", async () => {
       const modo = b.dataset.modo;
-      if (avisosModo[modo]) { avisa(avisosModo[modo], "aviso"); return; }
       try {
         await cena.trocaModo(modo);
         document.querySelectorAll("#g-cor button").forEach((x) => x.classList.toggle("ativo", x === b));
@@ -94,6 +89,26 @@ function montaControlesVista() {
       } catch (e) { avisa(e.message, "erro"); }
     });
   });
+
+  // Cor real e Intensidade dependem do arquivo aberto.
+  const botaoModo = (m) => document.querySelector(`#g-cor button[data-modo="${m}"]`);
+  const liga = (m, tem, texto) => {
+    const b = botaoModo(m);
+    b.disabled = !tem;
+    b.title = tem ? "" : texto;
+  };
+  const atualizaBotoesCor = (r) => {
+    liga("rgb", r && r.tem_cor, r ? "Este arquivo não tem cor" : "Abra uma nuvem primeiro");
+    liga("intensidade", r && r.tem_intensidade, r ? "Este arquivo não tem intensidade" : "Abra uma nuvem primeiro");
+    // Um modo que o novo arquivo não tem volta para a altura, antes de a amostra ser pedida.
+    const m = cena.estado.modo;
+    if ((m === "rgb" && !(r && r.tem_cor)) || (m === "intensidade" && !(r && r.tem_intensidade))) {
+      cena.estado.modo = "altura";
+      cena.aoModo("altura");
+    }
+  };
+  atualizaBotoesCor(null);
+  window.addEventListener("mangue:projeto", (e) => atualizaBotoesCor(e.detail));
 
   const mn = el("clip-min"), mx = el("clip-max"), txt = el("clip-txt");
   let zlo = 0, zhi = 1;

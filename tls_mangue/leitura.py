@@ -2,6 +2,7 @@
 `local` e `origem` saem identicos aos que mangue_app/leitor.py gravava antes; os atributos seguem os mesmos indices."""
 import logging
 import pathlib
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -21,6 +22,21 @@ class Nuvem:
     info: dict = field(default_factory=dict)   # leitor: e57_blocos | e57_pacote | texto; camadas: indices lidos ou None
 
 
+def _cronometrado(gerador, tempos, chave):
+    """Repassa os itens do gerador somando em tempos[chave] so o tempo gasto DENTRO dele (ler os bytes e decodificar),
+    sem o tempo que o chamador leva com cada item."""
+    it = iter(gerador)
+    while True:
+        t0 = time.perf_counter()
+        try:
+            item = next(it)
+        except StopIteration:
+            tempos[chave] += time.perf_counter() - t0
+            return
+        tempos[chave] += time.perf_counter() - t0
+        yield item
+
+
 def _local(raw):
     """origem = minimo em float64 (UTM perde precisao em float32); local = raw - origem em float32."""
     origem = raw.min(axis=0)
@@ -33,14 +49,16 @@ def _validar_camadas(camadas, n_scans):
             raise ValueError(f"Camada inexistente no arquivo: {i}. O arquivo tem {n_scans} camadas (0 a {n_scans - 1}).")
 
 
-def _ler_e57_blocos(p, thin, scans, sel, progresso):
+def _ler_e57_blocos(p, thin, scans, sel, progresso, tempos):
+    t_ini = time.perf_counter()
     com_cor = bool(sel) and all(e57_stream.tem_cor(scans[i]) for i in sel)
     com_int = bool(sel) and all(e57_stream.tem_intensidade(scans[i]) for i in sel)
     origem = e57_stream.limite_minimo(str(p), scans, sel)   # grade de voxel deterministica, como _read_e57_blocos
+    tempos["ler_decodificar"] += time.perf_counter() - t_ini   # (so le o arquivo quando algum scan nao tem cartesianBounds)
     total = sum(int(scans[i].get("n") or 0) for i in sel); lidos = 0
     pts, rgb, inten = [], [], []
     for i in sel:
-        for B, ex in e57_stream.ler_scan(str(p), scans[i], atributos=com_cor or com_int):
+        for B, ex in _cronometrado(e57_stream.ler_scan(str(p), scans[i], atributos=com_cor or com_int), tempos, "ler_decodificar"):
             lidos += len(B)
             if progresso is not None and total:
                 progresso(min(lidos / total, 1.0), "Lendo o arquivo")
@@ -66,12 +84,14 @@ def _ler_e57_blocos(p, thin, scans, sel, progresso):
                  np.concatenate(inten)[idx] if com_int else None, {"leitor": "e57_blocos", "camadas": sel})
 
 
-def _ler_e57_pacote(p, thin, camadas, motivo):
+def _ler_e57_pacote(p, thin, camadas, motivo, tempos):
     log.warning(f"leitor lento (pacote e57): {motivo}")
     if camadas is not None:
         log.warning("as camadas escolhidas foram ignoradas pelo leitor lento; ele le todas as camadas do arquivo")
     import e57  # pip install e57 (leitor em Rust). Pontos de todos os scans, ja com a pose de cada scan.
+    t0 = time.perf_counter()
     pts = np.asarray(e57.read_points(str(p)).points)[:, :3].astype(np.float32)
+    tempos["ler_decodificar"] += time.perf_counter() - t0
     pts = pts[np.isfinite(pts).all(axis=1)]
     if thin:
         pts = thin_voxel(pts, thin)
@@ -83,7 +103,7 @@ def _xyz_bloco(pts):
     return np.column_stack([np.asarray(pts.x), np.asarray(pts.y), np.asarray(pts.z)]).astype(np.float64)
 
 
-def _ler_las_blocos(p, thin, bloco, progresso):
+def _ler_las_blocos(p, thin, bloco, progresso, tempos):
     """LAS/LAZ em blocos, sem segurar o arquivo inteiro. Identico a read_cloud -> origem = minimo -> float32 -> thin_voxel.
     Hoje loc.min(0) e exatamente 0 (loc = raw - min), entao a grade de voxel parte de zero; aqui o minimo e achado na 1a passada
     e cada bloco ja usa origin=0 sobre (xyz64 - origem).astype(float32), o que da a mesma grade e os mesmos primeiros pontos."""
@@ -94,7 +114,7 @@ def _ler_las_blocos(p, thin, bloco, progresso):
         total = int(f.header.point_count) or 1
         com_cor = all(d in f.header.point_format.dimension_names for d in ("red", "green", "blue"))
         origem = np.full(3, np.inf); cmax = 0; lidos = 0
-        for pts in f.chunk_iterator(bloco):           # 1a passada: minimo (float64) e maximo da cor, para o arquivo todo
+        for pts in _cronometrado(f.chunk_iterator(bloco), tempos, "ler_decodificar"):           # 1a passada: minimo (float64) e maximo da cor, para o arquivo todo
             origem = np.minimum(origem, _xyz_bloco(pts).min(axis=0))
             if com_cor:
                 cmax = max(cmax, int(pts.red.max()), int(pts.green.max()), int(pts.blue.max()))
@@ -102,7 +122,7 @@ def _ler_las_blocos(p, thin, bloco, progresso):
             fmt(0.3 * lidos / total, "Lendo o arquivo (medindo)")
         f.seek(0)
         loc, rgb, inten = [], [], []; lidos = 0
-        for pts in f.chunk_iterator(bloco):           # 2a passada: reduz cada bloco
+        for pts in _cronometrado(f.chunk_iterator(bloco), tempos, "ler_decodificar"):           # 2a passada: reduz cada bloco
             l32 = (_xyz_bloco(pts) - origem).astype(np.float32)
             idx = thin_voxel_idx(l32, thin, zero) if thin else slice(None)
             loc.append(l32[idx])
@@ -121,9 +141,20 @@ def _ler_las_blocos(p, thin, bloco, progresso):
                  {"leitor": "las_blocos", "camadas": None})
 
 
-def ler_nuvem(path, thin, camadas=None, progresso=None, _bloco=5_000_000):
+def ler_nuvem(path, thin, camadas=None, progresso=None, _bloco=5_000_000, tempos=None):
     """Le a nuvem e devolve uma Nuvem reduzida a 1 ponto por voxel de `thin` metros.
-    camadas: indices dos scans do E57 (None = escolha automatica). progresso(fracao 0..1, mensagem)."""
+    camadas: indices dos scans do E57 (None = escolha automatica). progresso(fracao 0..1, mensagem).
+    tempos: dict opcional preenchido com os segundos gastos em "ler_decodificar" (ler os bytes e decodificar) e em "reduzir" (o resto:
+    filtro, reducao por voxel e montagem), para saber se a leitura e lenta por causa do disco ou da conta."""
+    tempos = tempos if tempos is not None else {}
+    tempos["ler_decodificar"] = 0.0
+    t0 = time.perf_counter()
+    nuvem = _ler_nuvem(path, thin, camadas, progresso, _bloco, tempos)
+    tempos["reduzir"] = max(time.perf_counter() - t0 - tempos["ler_decodificar"], 0.0)
+    return nuvem
+
+
+def _ler_nuvem(path, thin, camadas, progresso, _bloco, tempos):
     p = pathlib.Path(path)
     ext = p.suffix.lower()
     if ext == ".e57":
@@ -132,22 +163,25 @@ def ler_nuvem(path, thin, camadas=None, progresso=None, _bloco=5_000_000):
         except MemoryError:
             raise  # o leitor de memoria cheia so pioraria
         except Exception as e:
-            return _ler_e57_pacote(p, thin, camadas, f"{type(e).__name__}: {e}")
+            return _ler_e57_pacote(p, thin, camadas, f"{type(e).__name__}: {e}", tempos)
         if camadas is not None:
             _validar_camadas(camadas, len(scans))   # fora do try: este erro chega ao chamador
         try:
             sel = e57_stream.escolher_scans(scans) if camadas is None else list(camadas)
-            return _ler_e57_blocos(p, thin, scans, sel, progresso)
+            return _ler_e57_blocos(p, thin, scans, sel, progresso, tempos)
         except MemoryError:
             raise
         except Exception as e:
-            return _ler_e57_pacote(p, thin, camadas, f"{type(e).__name__}: {e}")
+            tempos["ler_decodificar"] = 0.0
+            return _ler_e57_pacote(p, thin, camadas, f"{type(e).__name__}: {e}", tempos)
     if ext in (".las", ".laz"):
         if camadas is not None:
             raise ValueError("Arquivos LAS/LAZ não têm camadas para escolher.")
-        return _ler_las_blocos(p, thin, _bloco, progresso)
+        return _ler_las_blocos(p, thin, _bloco, progresso, tempos)
     info = {}
+    t0 = time.perf_counter()
     raw = read_cloud(str(p), thin=None, info=info)
+    tempos["ler_decodificar"] += time.perf_counter() - t0
     local, origem = _local(raw); del raw
     return Nuvem(thin_voxel(local, thin), origem, None, None, {"leitor": info["leitor"], "camadas": None})
 

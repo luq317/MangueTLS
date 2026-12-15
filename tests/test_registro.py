@@ -62,3 +62,9 @@ def test_registro_do_cliente(tmp_path, e57):
     r = cli.post("/api/registro", json=dict(evento="amostra_na_tela", segundos=1.5))
     assert r.status_code == 204
     assert "cliente evento=amostra_na_tela s=1.50" in (pasta / "log.txt").read_text(encoding="utf-8")
+
+
+def test_interpreta_velocidade():
+    from mangue_app.registro import interpreta_linha
+    assert interpreta_linha("VELOCIDADE 123.4") == ("velocidade", 123.4)
+    assert interpreta_linha("VELOCIDADE abc") is None

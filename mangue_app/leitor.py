@@ -5,12 +5,13 @@ porque o leitor de E57 pode segurar o interpretador durante toda a leitura e a m
 ao sistema quando o processo termina (o servidor continua respondendo e o pico de memoria fica fora dele).
 O npz leva loc e origin e, quando existirem, rgb, inten e info (JSON em string: leitor e camadas lidas)."""
 import json
+import os
 import sys
 import time
 import numpy as np
 from tls_mangue.leitura import ler_nuvem
 
-# Linhas de protocolo no stdout (lidas por Sessao._ler_em_processo): PROGRESSO <0..1> <msg>, TEMPO <etapa> <seg>, LEITOR <nome>
+# Linhas de protocolo no stdout (lidas por Sessao._ler_em_processo): PROGRESSO <0..1> <msg>, TEMPO <etapa> <seg>, LEITOR <nome>, VELOCIDADE <MB/s>
 
 
 def _diz(*partes):
@@ -27,9 +28,14 @@ def ler(src, dst, thin, camadas=None):
             _diz("PROGRESSO", round(0.9 * f, 3), msg)
 
     t0 = time.perf_counter()
-    nuvem = ler_nuvem(src, thin, camadas=camadas, progresso=prog)
+    tempos = {}
+    nuvem = ler_nuvem(src, thin, camadas=camadas, progresso=prog, tempos=tempos)
     _diz("LEITOR", nuvem.info.get("leitor", "desconhecido"))
     _diz("TEMPO", "ler_reduzir", round(time.perf_counter() - t0, 3))
+    _diz("TEMPO", "ler_decodificar", round(tempos["ler_decodificar"], 3))  # ler os bytes e decodificar
+    _diz("TEMPO", "reduzir", round(tempos["reduzir"], 3))                  # filtro, voxel e montagem
+    if tempos["ler_decodificar"] > 0:
+        _diz("VELOCIDADE", round(os.path.getsize(src) / 1e6 / tempos["ler_decodificar"], 1))  # MB/s do arquivo lido
     t0 = time.perf_counter()
     extras = {}
     if nuvem.rgb is not None:

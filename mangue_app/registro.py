@@ -56,7 +56,7 @@ class Cronometro:
 
 
 def interpreta_linha(linha):
-    """Reconhece as linhas do leitor: PROGRESSO <fracao> <msg>, TEMPO <etapa> <seg>, LEITOR <nome>. Outras: None."""
+    """Reconhece as linhas do leitor: PROGRESSO <fracao> <msg>, TEMPO <etapa> <seg>, LEITOR <nome>, VELOCIDADE <MB/s>. Outras: None."""
     partes = linha.strip().split(None, 2)
     try:
         if partes[0] == "PROGRESSO" and len(partes) >= 2:
@@ -65,6 +65,8 @@ def interpreta_linha(linha):
             return ("tempo", partes[1], float(partes[2]))
         if partes[0] == "LEITOR" and len(partes) == 2:
             return ("leitor", partes[1])
+        if partes[0] == "VELOCIDADE" and len(partes) == 2:
+            return ("velocidade", float(partes[1]))
     except (IndexError, ValueError):
         pass
     return None

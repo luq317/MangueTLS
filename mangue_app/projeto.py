@@ -205,6 +205,9 @@ class Projeto:
             if not nuvem.exists():
                 raise ErroSessao(f"Arquivo da nuvem nao encontrado: {nuvem}", 404)
             self.nuvem, self.voxel = str(nuvem), float(voxel)
+            from tls_mangue import __version__
+            log.info("abrindo: arquivo=%s tamanho=%.1f MB voxel=%s camadas=%s reler=%s versao=%s", nuvem, nuvem.stat().st_size / 1e6, self.voxel,
+                     sorted({int(i) for i in camadas}) if camadas else "automatico", bool(reler), __version__)
             self.camadas = sorted({int(i) for i in camadas}) if camadas else None
             antigo = self.le_parametros(self.pasta)
             cache = self.pasta / ARQ_CACHE
@@ -227,6 +230,7 @@ class Projeto:
             progress(1.0, "Pronto")
             return self.id
         except BaseException:
+            log.exception("falha ao abrir %s", nuvem)  # antes de fechar(): depois o log.txt ja foi solto
             self.fechar()
             raise
 

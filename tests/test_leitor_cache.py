@@ -234,3 +234,61 @@ def test_launcher_camada_inexistente_sai_com_2(tmp_path, e57_aninhado):
     r = _roda_launcher([e57_aninhado, tmp_path / "saida.npz", 0.02, "--camadas", "9"], tmp_path)
     assert r.returncode == 2, r.stdout + r.stderr
     assert "Camada inexistente" in r.stdout.strip().splitlines()[-1]
+
+
+def test_log_tem_linha_de_inicio_progresso_e_divisao_de_tempo(tmp_path, e57_aninhado):
+    from tls_mangue import __version__
+    cli = TestClient(criar_app(tmp_path / "projetos"))
+    pasta = tmp_path / "proj"
+    abre(cli, e57_aninhado, pasta, camadas=[0])
+    log = (pasta / "log.txt").read_text(encoding="utf-8")
+    inicio = [l for l in log.splitlines() if "abrindo" in l][0]
+    assert str(e57_aninhado) in inicio and "voxel=0.02" in inicio and "camadas=[0]" in inicio and f"versao={__version__}" in inicio and "MB" in inicio
+    assert "progresso 0%" in log and "progresso 90%" in log and "progresso 100%" in log
+    for etapa in ("ler_reduzir", "ler_decodificar", "reduzir"):
+        assert f"etapa={etapa} " in log
+    assert "velocidade_leitura mb_s=" in log
+
+
+def test_ler_nuvem_separa_tempo_de_leitura_e_de_reducao(tmp_path, e57_aninhado):
+    t = {}
+    ler_nuvem(str(e57_aninhado), 0.02, tempos=t)
+    assert set(t) == {"ler_decodificar", "reduzir"} and all(v >= 0 for v in t.values())
+
+
+def test_abertura_que_falha_deixa_rastro_no_log(tmp_path, caplog):
+    ruim = tmp_path / "quebrado.e57"
+    ruim.write_bytes(b"isto nao e um e57" * 100)
+    cli = TestClient(criar_app(tmp_path / "projetos"))
+    pasta = tmp_path / "proj"
+    with caplog.at_level("INFO", logger="mangue_app"):
+        j = espera(cli, cli.post("/api/projeto/abrir", json=dict(nuvem=str(ruim), pasta=str(pasta), voxel=0.02)))
+    assert j["estado"] == "erro"
+    log = (pasta / "log.txt").read_text(encoding="utf-8")
+    assert "quebrado.e57" in log and "Falha ao ler a nuvem" in log and "Traceback" in log
+    assert "Abrir a nuvem" in caplog.text and "falhou" in caplog.text  # o executor registra a falha da tarefa com o titulo
+
+
+def test_linhas_do_leitor_vao_para_o_log_em_info(tmp_path, monkeypatch, caplog):
+    from mangue_app import sessao as sm
+    saida = "\n".join(f"linha {i}" for i in range(500)) + "\n"
+
+    class Falso:
+        def __init__(self, *a, **k):
+            self.stdout = __import__("io").StringIO(saida)
+        def wait(self):
+            return 1
+        def kill(self):
+            pass
+    monkeypatch.setattr("subprocess.Popen", Falso)
+    with caplog.at_level("INFO", logger="mangue_app"):
+        with pytest.raises(sm.ErroSessao, match="linha 499"):
+            Sessao._ler_em_processo(tmp_path / "x.e57", 0.02)
+    assert "leitor: linha 0" in caplog.text and "leitor: linha 499" in caplog.text
+
+
+def test_aviso_de_camadas_registra_a_falha_que_engole(monkeypatch, caplog, e57_aninhado):
+    monkeypatch.setattr("tls_mangue.leitura.dentro_de", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("quebrou")))
+    with caplog.at_level("WARNING", logger="mangue_app"):
+        assert Sessao._aviso_camadas(e57_aninhado, {"camadas": [0, 1]}) is None
+    assert "RuntimeError: quebrou" in caplog.text

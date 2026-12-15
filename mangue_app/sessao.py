@@ -1,7 +1,7 @@
 """Sessao: estado da parcela, recorte, solo, troncos, medicao manual, resumo e desfazer (sem interface).
 Logica movida da antiga classe Parcela (mangue_viewer/engine.py) sem mudar os algoritmos nem as chamadas ao motor tls_mangue;
 saiu so o que dependia de Qt. Acrescentados: desfazer(), estado serializavel (projeto) e avisos de progresso."""
-import copy, logging, math, time, json
+import collections, copy, logging, math, time, json
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -219,7 +219,8 @@ class Sessao:
             from tls_mangue.leitura import dentro_de
             scans = listar_scans(str(path))
             return MSG_CAMADAS_SOBREPOSTAS if any(d is not None for d in dentro_de([scans[i] for i in lidas])) else None
-        except Exception:
+        except Exception as e:
+            log.warning("aviso de camadas sobrepostas nao pode ser calculado (%s: %s)", type(e).__name__, e)
             return None
 
     @staticmethod
@@ -243,16 +244,22 @@ class Sessao:
             # stderr junto do stdout: um pipe so, lido ate o fim (nenhum dos dois enche e trava o leitor)
             proc = subprocess.Popen(cmd, cwd=raiz, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                     encoding="utf-8", errors="replace", **kw)
-            outras = []
+            outras = collections.deque(maxlen=200)  # as ultimas linhas que nao sao do protocolo (a ultima e a mensagem de erro)
+            decimo = -1
             try:
                 for linha in proc.stdout:
                     ev = interpreta_linha(linha)
                     if ev is None:
                         if linha.strip():
                             outras.append(linha.strip())
-                            log.debug("leitor: %s", linha.strip())
+                            log.info("leitor: %s", linha.strip())  # motivo do leitor lento, traceback do filho...
                     elif ev[0] == "progresso":
                         progress(0.05 + 0.85 * min(max(ev[1], 0.0), 1.0), ev[2])
+                        if int(ev[1] * 10) > decimo:  # uma linha a cada 10% do trabalho do leitor, com o tempo decorrido
+                            decimo = int(ev[1] * 10)
+                            log.info("leitor progresso %d%% (%.1f s)", decimo * 10, time.perf_counter() - t0)
+                    elif ev[0] == "velocidade":
+                        log.info("velocidade_leitura mb_s=%.1f", ev[1])
                     elif ev[0] == "tempo":
                         log.info("tempo etapa=%s s=%.2f", ev[1], ev[2])
                     elif ev[0] == "leitor":

@@ -130,8 +130,10 @@ class Estado:
             res = fn(progresso)
             t.update(resultado=limpa(res), progresso=1.0, mensagem="Concluido", estado="concluida")
         except (ErroSessao, ErroApi) as e:
+            log.warning("Tarefa %s (%s) falhou: %s", tid, t["titulo"], getattr(e, "mensagem", None) or e)
             t.update(estado="erro", codigo=getattr(e, "codigo", 422), mensagem=getattr(e, "mensagem", None) or str(e))
         except MemoryError:
+            log.error("Tarefa %s (%s): faltou memoria", tid, t["titulo"])
             t.update(estado="erro", codigo=507, mensagem="Faltou memoria. Feche outros programas ou use um voxel maior.")
         except Exception:
             log.exception("Falha na tarefa %s (%s)", tid, t["titulo"])

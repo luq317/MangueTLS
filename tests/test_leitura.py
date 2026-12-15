@@ -113,7 +113,7 @@ def test_queda_para_pacote_e57(tmp_path, monkeypatch, caplog):
         n = ler_nuvem(f, .02, camadas=[1])
     assert n.info["leitor"] == "e57_pacote" and n.rgb is None and n.intensidade is None
     assert n.info["camadas"] is None
-    assert "leitor lento (pacote e57): campo nao suportado" in caplog.text
+    assert "leitor lento (pacote e57): NotImplementedError: campo nao suportado" in caplog.text
     assert "camadas" in caplog.text and "ignorad" in caplog.text
 
 
@@ -131,3 +131,15 @@ def test_texto_identico_ao_leitor_atual(tmp_path):
 def test_las_ainda_nao(tmp_path):
     with pytest.raises(NotImplementedError):
         ler_nuvem(str(tmp_path / "x.las"), .02)
+
+
+def test_queda_para_pacote_em_qualquer_falha_dos_blocos(tmp_path, monkeypatch, caplog):
+    f = _dois_scans(tmp_path)
+
+    def falha(*a, **k):
+        raise RuntimeError("xml estranho")
+    monkeypatch.setattr(e57_stream, "listar_scans", falha)
+    with caplog.at_level("WARNING", logger="tls_mangue"):
+        n = ler_nuvem(f, .02)
+    assert n.info["leitor"] == "e57_pacote" and len(n.local)
+    assert "leitor lento (pacote e57): RuntimeError: xml estranho" in caplog.text

@@ -27,15 +27,13 @@ def _local(raw):
     return (raw - origem).astype(np.float32), origem
 
 
-def _ler_e57_blocos(p, thin, camadas, progresso):
-    scans = e57_stream.listar_scans(str(p))
-    if camadas is None:
-        sel = e57_stream.escolher_scans(scans)
-    else:
-        for i in camadas:
-            if not 0 <= i < len(scans):
-                raise ValueError(f"Camada inexistente no arquivo: {i}. O arquivo tem {len(scans)} camadas (0 a {len(scans) - 1}).")
-        sel = list(camadas)
+def _validar_camadas(camadas, n_scans):
+    for i in camadas:
+        if not 0 <= i < n_scans:
+            raise ValueError(f"Camada inexistente no arquivo: {i}. O arquivo tem {n_scans} camadas (0 a {n_scans - 1}).")
+
+
+def _ler_e57_blocos(p, thin, scans, sel, progresso):
     com_cor = bool(sel) and all(e57_stream.tem_cor(scans[i]) for i in sel)
     com_int = bool(sel) and all(e57_stream.tem_intensidade(scans[i]) for i in sel)
     origem = e57_stream.limite_minimo(str(p), scans, sel)   # grade de voxel deterministica, como _read_e57_blocos
@@ -87,10 +85,17 @@ def ler_nuvem(path, thin, camadas=None, progresso=None):
     p = pathlib.Path(path)
     ext = p.suffix.lower()
     if ext == ".e57":
+        try:  # como read_cloud: qualquer falha do leitor em blocos cai no pacote e57 (arquivos que abrem hoje continuam abrindo)
+            scans = e57_stream.listar_scans(str(p))
+        except Exception as e:
+            return _ler_e57_pacote(p, thin, camadas, f"{type(e).__name__}: {e}")
+        if camadas is not None:
+            _validar_camadas(camadas, len(scans))   # fora do try: este erro chega ao chamador
         try:
-            return _ler_e57_blocos(p, thin, camadas, progresso)
-        except NotImplementedError as e:
-            return _ler_e57_pacote(p, thin, camadas, e)
+            sel = e57_stream.escolher_scans(scans) if camadas is None else list(camadas)
+            return _ler_e57_blocos(p, thin, scans, sel, progresso)
+        except Exception as e:
+            return _ler_e57_pacote(p, thin, camadas, f"{type(e).__name__}: {e}")
     if ext in (".las", ".laz"):
         raise NotImplementedError("LAS/LAZ entra na Tarefa 4")
     info = {}

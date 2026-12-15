@@ -4,15 +4,20 @@ import numpy as np
 import pandas as pd
 
 
-def thin_voxel(xyz, size, origin=None):
-    """Mantem 1 ponto por voxel (economiza memoria logo na leitura). Usa chaves int64.
+def thin_voxel_idx(xyz, size, origin=None):
+    """Indices (int64, ordenados) do primeiro ponto de cada voxel; permite reduzir atributos junto com as coordenadas.
     origin: ancora da grade de voxels; use a mesma em varios blocos para a reducao ser igual a feita de uma vez."""
     mn = xyz.min(axis=0) if origin is None else origin
     ijk = np.floor((xyz - mn) / size).astype(np.int64)
     key = (ijk[:, 0] * 2_000_003 + ijk[:, 1]) * 2_000_003 + ijk[:, 2]
     del ijk
     _, idx = np.unique(key, return_index=True)
-    return xyz[np.sort(idx)]
+    return np.sort(idx)
+
+
+def thin_voxel(xyz, size, origin=None):
+    """Mantem 1 ponto por voxel (economiza memoria logo na leitura). Usa chaves int64 (ver thin_voxel_idx)."""
+    return xyz[thin_voxel_idx(xyz, size, origin)]
 
 
 def _read_e57_blocos(p, thin, deslocamento_grade=None, progresso=None):

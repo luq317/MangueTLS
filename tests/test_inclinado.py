@@ -53,3 +53,28 @@ def test_aceita_ate_60():
 
 def test_root_margin_030():
     assert Params().root_margin == 0.30
+
+
+def test_segunda_passada_nao_altera_verticais():
+    rng = np.random.default_rng(5)
+    a = _tronco(0, seed=1)
+    b = _tronco(0, seed=2) + np.array([0.3, 0.0, 0.0])
+    orfao, _ = _cyl(rng, [2.0, 2.0, 1.0], [2.0, 2.0, 1.6], 0.05, 2500)
+    nuvem = np.vstack([a, b, orfao])
+    on, _ = detect_stems(nuvem, Params())
+    off, _ = detect_stems(nuvem, Params(tilt_min_deg=90.0))
+    assert len(on) == len(off)
+    assert sorted(round(s["dbh_cm"], 9) for s in on) == sorted(round(s["dbh_cm"], 9) for s in off)
+
+
+def test_vertical_campos_do_eixo_e_altura_igual():
+    a = _mede(0)[0]
+    b = _mede(0, tilt_min_deg=90.0)[0]
+    for k in ("lean_az_deg", "axis_dx", "axis_dy", "axis_dz"):
+        assert k in a
+    assert a["dbh_height_m"] == b["dbh_height_m"]
+
+
+def test_altura_de_medicao_ao_longo_do_eixo_30():
+    s = _mede(30)[0]
+    assert abs(s["dbh_height_m"] - 1.3) < 1e-6

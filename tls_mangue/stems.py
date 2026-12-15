@@ -149,18 +149,11 @@ def build_chains(xyz_n, p, seed=0):
             for i, ch in enumerate(active):
                 px, py = _predict(ch, h)
                 allow = p.link_dist + 0.05 * ch["miss"]
-                # cadeia de 1 ponto ainda nao tem direcao: um tronco inclinado desloca o circulo ate
-                # slice_step*tan(max_lean_deg) entre fatias. Esses elos longos so valem se nao houver elo curto.
-                allow_long = (p.slice_step * (1 + ch["miss"]) * math.tan(math.radians(p.max_lean_deg)) + 0.05
-                              if len(ch["z"]) == 1 else allow)
                 for j, cd in enumerate(cands):
                     dist = math.hypot(cd["x"] - px, cd["y"] - py)
                     rl = ch["r"][-1]
-                    if abs(cd["r"] - rl) <= max(0.04, 0.6 * rl):
-                        if dist <= allow:
-                            cost[i, j] = dist
-                        elif dist <= allow_long:
-                            cost[i, j] = 1.0 + dist
+                    if dist <= allow and abs(cd["r"] - rl) <= max(0.04, 0.6 * rl):
+                        cost[i, j] = dist
             ri, ci = linear_sum_assignment(cost)
             used_c = set()
             matched = set()
@@ -180,7 +173,68 @@ def build_chains(xyz_n, p, seed=0):
                 ch["miss"] += 1
             for cd in cands:
                 chains.append(_new_chain(h, cd))
+    if p.max_lean_deg > 0:
+        chains += _tilted_chains(chains, p)
     return chains
+
+
+def _tilted_chains(chains, p):
+    """Segunda passada (troncos inclinados): so com os circulos de cadeias que seriam descartadas por terem menos de
+    min_chain_slices fatias. Elos longos (salto horizontal ate slice_step*(1+falhas)*tan(max_lean_deg)+0.05), com
+    raio parecido e direcao coerente (dentro de ~15 graus da direcao corrente da cadeia, com 2+ pontos). So fica a
+    cadeia que atinge min_chain_slices e tem inclinacao >= tilt_min_deg. As cadeias existentes nao sao alteradas."""
+    circ = []
+    for ch in chains:
+        if len(ch["z"]) < p.min_chain_slices:
+            for i in range(len(ch["z"])):
+                circ.append((ch["z"][i], {"x": ch["x"][i], "y": ch["y"][i], "r": ch["r"][i],
+                                          "rmse": ch["rmse"][i], "arc": ch["arc"][i]}))
+    if len(circ) < p.min_chain_slices:
+        return []
+    tan_max = math.tan(math.radians(p.max_lean_deg))
+    new = []
+    for h in sorted({round(c[0], 6) for c in circ}):
+        cands = [c[1] for c in circ if round(c[0], 6) == h]
+        active = [ch for ch in new if ch["miss"] <= p.max_gap_slices]
+        cost = np.full((len(active), len(cands)), 1e6)
+        for i, ch in enumerate(active):
+            if len(ch["z"]) >= 2:
+                px, py = _predict(ch, h)
+            else:
+                px, py = ch["x"][-1], ch["y"][-1]
+            allow = p.slice_step * (1 + ch["miss"]) * tan_max + 0.05
+            dirv = np.array([ch["x"][-1] - ch["x"][0], ch["y"][-1] - ch["y"][0]])
+            for j, cd in enumerate(cands):
+                step = np.array([cd["x"] - ch["x"][-1], cd["y"] - ch["y"][-1]])
+                dist = math.hypot(cd["x"] - px, cd["y"] - py) if len(ch["z"]) >= 2 else float(np.hypot(*step))
+                rl = ch["r"][-1]
+                if dist > allow or abs(cd["r"] - rl) > max(0.04, 0.6 * rl):
+                    continue
+                nd, ns = float(np.hypot(*dirv)), float(np.hypot(*step))
+                if len(ch["z"]) >= 2 and nd > 0.05 and ns > 0.02:
+                    if np.dot(dirv, step) / (nd * ns) < math.cos(math.radians(15.0)):
+                        continue
+                cost[i, j] = dist
+        used, matched = set(), set()
+        if len(active) and len(cands):
+            ri, ci = linear_sum_assignment(cost)
+            for i, j in zip(ri, ci):
+                if cost[i, j] < 1e5:
+                    _append(active[i], h, cands[j]); used.add(j); matched.add(i)
+        for i, ch in enumerate(active):
+            if i not in matched:
+                ch["miss"] += 1
+        for j, cd in enumerate(cands):
+            if j not in used:
+                new.append(_new_chain(h, cd))
+    out = []
+    for ch in new:
+        if len(ch["z"]) < p.min_chain_slices:
+            continue
+        bx, by = _axis(ch)
+        if math.degrees(math.atan(math.hypot(bx[0], by[0]))) >= p.tilt_min_deg:
+            out.append(ch)
+    return out
 
 
 def _new_chain(h, cd):
@@ -348,14 +402,19 @@ def fit_dbh_perpendicular(xyz_n, base_xy, axis, s_lo, s_hi, r_guess, p):
         ang = np.degrees(np.arctan2(xy[inl, 1] - cy, xy[inl, 0] - cx)) % 360
         return 10.0 * len(np.unique((ang // 10).astype(int)))
 
+    def sensato(cx, cy, r):
+        # o circulo precisa ficar em torno do eixo e ter raio parecido com o da fatia horizontal corrigida;
+        # senao e raiz, vizinho ou ruido, e o chamador cai no valor horizontal x cos(inclinacao)
+        return math.hypot(cx, cy) <= max(0.6 * r_guess, 0.04) and 0.6 * r_guess <= r <= 1.6 * r_guess
+
     circ = ransac_circle(xy, p, np.random.default_rng(0))
-    if circ is not None:
+    if circ is not None and sensato(circ["x"], circ["y"], circ["r"]):
         return float(circ["r"]), float(circ["arc"])
     try:
         cx, cy, r = _refine(xy, 0.0, 0.0, r_guess)
     except Exception:
         return None, 0.0
-    if not (p.r_min <= r <= p.r_max):
+    if not (p.r_min <= r <= p.r_max) or not sensato(cx, cy, r):
         return None, 0.0
     return float(r), arco(cx, cy, r)
 
@@ -413,7 +472,8 @@ def measure_stem(ch, xyz_n, p):
         else:
             dbh_cm *= cl
             flags += ["TILT_CORRECTED", "LOW_ARC"]
-    zm = float(np.clip(hv, z.min(), z.max()))
+    # x,y: eixo na altura vertical h_meas (como antes; usar h_meas*cos(lean) move a posicao ate ~0,1 m e desfaz pareamentos)
+    zm = float(np.clip(h_meas, z.min(), z.max()))
     x, y = float(np.polyval(bx, zm)), float(np.polyval(by, zm))
     height, height_occ = _stem_height(xyz_n, bx, by, zm, z.max(), p)
     q_n = min(1.0, len(z) / 8.0)

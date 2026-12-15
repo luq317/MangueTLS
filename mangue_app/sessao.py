@@ -120,6 +120,37 @@ class _Historico(list):
         super().append(reg)
 
 
+def desloca_recorte(crop, dx, dy):
+    """Copia do recorte com o centro (e os vertices do poligono, se houver) deslocados por (dx, dy) m."""
+    c = dict(crop)
+    c["cx"] = float(c["cx"]) + dx
+    c["cy"] = float(c["cy"]) + dy
+    if c.get("poligono"):
+        c["poligono"] = [[float(x) + dx, float(y) + dy] for x, y in c["poligono"]]
+    return c
+
+
+def desloca_estado(d, dx, dy):
+    """Copia do estado de correcoes.json (Sessao.estado) com toda coordenada local deslocada por (dx, dy) m: recorte (centro e poligono),
+    arvores (x, y e o termo constante dos polinomios do eixo _bx e _by) e as linhas do historico que guardam x e y.
+    Serve quando a origem local da nuvem muda (outra escolha de camadas): a posicao no mundo (UTM) fica a mesma."""
+    d = copy.deepcopy(d)
+    if d.get("recorte"):
+        d["recorte"] = desloca_recorte(d["recorte"], dx, dy)
+    for a in d.get("arvores", []):
+        for k, delta in (("x", dx), ("y", dy)):
+            if a.get(k) is not None:
+                a[k] = float(a[k]) + delta
+        for k, delta in (("_bx", dx), ("_by", dy)):
+            if a.get(k):
+                a[k] = [float(v) for v in a[k]]
+                a[k][-1] += delta  # o ultimo coeficiente de np.polyval e o termo constante
+    for r in d.get("correcoes", []):
+        if isinstance(r, dict) and r.get("x") is not None and r.get("y") is not None:
+            r["x"], r["y"] = round(float(r["x"]) + dx, 2), round(float(r["y"]) + dy, 2)
+    return d
+
+
 ORDENAVEIS = ("stem_id", "sp", "cond", "dbh_cm", "height_m", "quality", "arc_deg", "circle_rmse_cm", "raiz")
 
 

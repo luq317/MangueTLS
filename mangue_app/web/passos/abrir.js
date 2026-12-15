@@ -95,7 +95,7 @@ export async function monta(ctx) {
     if (r.pasta) q("#ab-pasta-proj").textContent = r.pasta;
     q("#ab-seguir").addEventListener("click", () => ctx.vaiPara("recorte"));
     const ultima = estado.ultimaAbertura;
-    for (const texto of [r.aviso_cor, r.aviso_camadas]) {
+    for (const texto of [r.aviso_cor, r.aviso_camadas, r.aviso_correcoes]) {
       if (!texto) continue;
       const caixa = document.createElement("div");
       caixa.className = "aviso-caixa";

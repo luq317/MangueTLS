@@ -9,7 +9,9 @@
 Reabrir o projeto restaura recorte, arvores e correcoes; o solo (MDT e altura) e refeito sob demanda."""
 import hashlib
 import json
+import logging
 import os
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -17,7 +19,9 @@ from pathlib import Path
 import numpy as np
 
 from .registro import liga_arquivo, desliga_arquivo
-from .sessao import Sessao, ErroSessao
+from .sessao import Sessao, ErroSessao, desloca_estado, desloca_recorte
+
+log = logging.getLogger("mangue_app")
 
 ARQ_PARAMETROS = "parametros.json"
 ARQ_CACHE = "nuvem_reduzida.npz"
@@ -84,6 +88,21 @@ def _grava_json(caminho, dados):
                 tmp.unlink()
             except OSError:
                 pass
+
+
+def camadas_efetivas(nuvem, camadas):
+    """As camadas que a leitura realmente usa, como lista ordenada sem repeticao: o que foi pedido ou, em branco, a escolha automatica
+    do E57 (o mesmo que ler_nuvem faz). Outros formatos nao tem camadas (None). Serve para comparar a escolha gravada com a pedida:
+    None gravado (0.3) e a escolha automatica pedida agora sao a mesma leitura."""
+    if Path(nuvem).suffix.lower() != ".e57":
+        return None
+    if camadas:
+        return sorted({int(i) for i in camadas})
+    try:
+        from tls_mangue.e57_stream import escolher_scans, listar_scans
+        return sorted(escolher_scans(listar_scans(str(nuvem))))
+    except Exception:
+        return None
 
 
 def id_do_projeto(pasta):
@@ -174,9 +193,10 @@ class Projeto:
             raise ErroSessao(f"O arquivo {ARQ_PARAMETROS} do projeto esta danificado.", 422)
 
     def abrir(self, nuvem, voxel=0.02, progress=None, camadas=None, reler=False):
-        """Abre ou cria o projeto a partir de uma nuvem. Se a pasta ja e um projeto da mesma nuvem, do mesmo voxel e das
-        mesmas camadas, usa a nuvem reduzida em cache e restaura as correcoes (reler=True descarta o cache e le de novo).
-        Retorna o id do projeto."""
+        """Abre ou cria o projeto a partir de uma nuvem. Se a pasta ja e um projeto da mesma nuvem e do mesmo voxel, as correcoes
+        (recorte, arvores, historico) sao sempre restauradas, com a origem local corrigida se ela mudou. Se tambem as camadas lidas
+        sao as mesmas, usa a nuvem reduzida em cache (reler=True descarta o cache e le de novo). De outra nuvem ou voxel, as correcoes
+        antigas sao guardadas em correcoes_<data>.json e descartadas. Retorna o id do projeto."""
         progress = progress or (lambda f, msg="": None)
         self._bloquear()
         try:
@@ -185,21 +205,25 @@ class Projeto:
             if not nuvem.exists():
                 raise ErroSessao(f"Arquivo da nuvem nao encontrado: {nuvem}", 404)
             self.nuvem, self.voxel = str(nuvem), float(voxel)
-            self.camadas = [int(i) for i in camadas] if camadas else None
+            self.camadas = sorted({int(i) for i in camadas}) if camadas else None
             antigo = self.le_parametros(self.pasta)
             cache = self.pasta / ARQ_CACHE
-            reaproveita = (bool(antigo) and not reler and antigo.get("nuvem") == self.nuvem and antigo.get("voxel") == self.voxel
-                           and antigo.get("camadas") == self.camadas and cache.exists())
+            mesmo = bool(antigo) and antigo.get("nuvem") == self.nuvem and antigo.get("voxel") == self.voxel  # as correcoes valem para esta nuvem
+            mesmas_camadas = mesmo and camadas_efetivas(self.nuvem, antigo.get("camadas")) == camadas_efetivas(self.nuvem, self.camadas)
+            reaproveita = mesmo and mesmas_camadas and not reler and cache.exists()
             if not reaproveita and cache.exists():
                 cache.unlink()  # outra nuvem, voxel ou escolha de camadas (ou pedido para reler): o cache nao vale
             progress(0.05, "Abrindo a nuvem do cache do projeto" if reaproveita else "Lendo e reduzindo a nuvem (pode demorar alguns minutos)")
             info = self.sessao.carregar(nuvem, thin=self.voxel, cache=cache, camadas=self.camadas, progress=progress)
             self.info_carga = {k: info[k] for k in ("tem_cor", "tem_intensidade", "aviso_cor", "leitor", "aviso_camadas")}
-            progress(0.9, "Restaurando o projeto" if reaproveita else "Salvando o projeto")
-            if reaproveita:
+            progress(0.9, "Restaurando o projeto" if mesmo else "Salvando o projeto")
+            if mesmo:  # as correcoes ficam com a nuvem: com o cache reaproveitado ou com a nuvem lida de novo
                 self._restaurar(antigo)
+                self.info_carga["aviso_correcoes"] = None
+            else:
+                self.info_carga["aviso_correcoes"] = self._guarda_correcoes(antigo)
             self.salvar()
-            self.registrar("abrir" if not reaproveita else "reabrir", n=info["n"])
+            self.registrar("reabrir" if reaproveita else "abrir", n=info["n"])
             progress(1.0, "Pronto")
             return self.id
         except BaseException:
@@ -214,15 +238,43 @@ class Projeto:
         return self.abrir(par["nuvem"], par.get("voxel", 0.02), progress, camadas=par.get("camadas"))
 
     def _restaurar(self, par):
+        """Restaura recorte, arvores e correcoes. Se a origem local da nuvem mudou (outra escolha de camadas), desloca as coordenadas
+        guardadas por (origem antiga - origem nova): a posicao no mundo (UTM) fica a mesma."""
+        ant = par.get("origem_xyz")
+        dx = dy = 0.0
+        if ant is not None and len(ant) >= 2:
+            dx, dy = float(ant[0]) - float(self.sessao.origin[0]), float(ant[1]) - float(self.sessao.origin[1])
+        if dx or dy:
+            log.info("origem da nuvem mudou: deslocando as correcoes do projeto em dx=%.3f dy=%.3f m", dx, dy)
         arq = self.pasta / ARQ_CORRECOES
         if arq.exists():
             try:
-                self.sessao.restaurar(json.loads(arq.read_text(encoding="utf-8")))
+                estado = json.loads(arq.read_text(encoding="utf-8"))
+                if dx or dy:
+                    estado = desloca_estado(estado, dx, dy)
+                self.sessao.restaurar(estado)
             except (OSError, ValueError, KeyError):
                 raise ErroSessao(f"O arquivo {ARQ_CORRECOES} do projeto esta danificado. "
                                  "Copie-o para outro lugar e remova-o da pasta para abrir o projeto sem as correcoes.", 422)
         elif par.get("recorte"):
-            self.sessao.crop = dict(par["recorte"])
+            self.sessao.crop = desloca_recorte(par["recorte"], dx, dy) if (dx or dy) else dict(par["recorte"])
+
+    def _guarda_correcoes(self, antigo):
+        """O projeto passou a ser de outra nuvem ou voxel: as correcoes antigas nao servem. Antes que salvar() as sobrescreva, copia
+        correcoes.json para correcoes_AAAAMMDD-HHMMSS.json. Devolve o aviso (portugues) para a tela, ou None se nao havia o que guardar."""
+        arq = self.pasta / ARQ_CORRECOES
+        if not antigo or not arq.exists():
+            return None
+        base = time.strftime("correcoes_%Y%m%d-%H%M%S")
+        copia = self.pasta / (base + ".json")
+        n = 1
+        while copia.exists():
+            n += 1
+            copia = self.pasta / f"{base}-{n}.json"
+        shutil.copy2(arq, copia)
+        log.warning("correcoes do projeto descartadas (outra nuvem ou outro voxel); copia em %s", copia.name)
+        return ("Este projeto já tinha recorte, árvores e correções de outra nuvem ou de outro tamanho de voxel. Elas foram descartadas, "
+                f"mas uma cópia ficou na pasta do projeto: {copia.name}.")
 
     def salvar(self):
         s = self.sessao

@@ -220,3 +220,18 @@ def test_exportar_planilha_por_arvore(projeto):
     assert "arvore_id" in fustes.columns
     assert list(arv.columns)[:9] == ["arvore_id", "x", "y", "n_fustes", "dbhs_cm", "dbh_eq_cm", "basal_area_m2", "height_m", "flags"]
     assert len(arv) == fustes["arvore_id"].nunique() and arv["n_fustes"].sum() == len(fustes)
+
+
+def test_exportar_colunas_de_confianca(projeto):
+    cli, pasta, d = projeto
+    s = cli.app.state.estado.projeto.sessao
+    s.stems[0]["flags"] = "LOW_DENSITY;REVIEW"
+    s.stems[1]["flags"] = "GROUND_UNMEASURED;REVIEW;HEIGHT_ESTIMATED"
+    j = espera(cli, cli.post("/api/exportar", json={}))
+    assert j["estado"] == "concluida", j
+    fustes = pd.read_csv(pasta / "exportacao" / "arvores_corrigidas.csv").set_index("stem_id")
+    for c in ("confianca", "chao_medido", "altura_estimada"):
+        assert c in fustes.columns
+    a, b = s.stems[0]["stem_id"], s.stems[1]["stem_id"]
+    assert fustes.loc[a, "confianca"] == "baixa"
+    assert fustes.loc[b, "chao_medido"] == "não" and fustes.loc[b, "altura_estimada"] == "sim"

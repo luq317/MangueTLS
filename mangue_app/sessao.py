@@ -152,7 +152,7 @@ def desloca_estado(d, dx, dy):
     return d
 
 
-ORDENAVEIS = ("stem_id", "sp", "cond", "dbh_cm", "height_m", "quality", "arc_deg", "circle_rmse_cm", "raiz")
+ORDENAVEIS = ("stem_id", "sp", "cond", "dbh_cm", "height_m", "quality", "arc_deg", "circle_rmse_cm", "raiz", "confianca", "chao_medido", "altura_estimada")
 
 
 class Sessao:
@@ -806,6 +806,11 @@ class Sessao:
         df = pd.DataFrame([{k: s.get(k) for k in cols} for s in self.stems], columns=cols)
         if len(df):
             df["x_utm"] = df.x + self.origin[0]; df["y_utm"] = df.y + self.origin[1]
+        # marcas de confianca, derivadas das flags: baixa = esparso (LOW_DENSITY) ou a revisar (REVIEW); chao so interpolado; altura pela copa
+        fl = [set(str(f).split(";")) if isinstance(f, str) else set() for f in df["flags"]]
+        df["confianca"] = ["baixa" if {"LOW_DENSITY", "REVIEW"} & f else "normal" for f in fl]
+        df["chao_medido"] = ["não" if "GROUND_UNMEASURED" in f else "sim" for f in fl]
+        df["altura_estimada"] = ["sim" if "HEIGHT_ESTIMATED" in f else "não" for f in fl]
         return df
 
     def tabela_revisao(self, ordenar=None, ordem="asc"):

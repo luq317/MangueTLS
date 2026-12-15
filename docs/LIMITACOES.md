@@ -23,6 +23,22 @@ O que esses números significam na prática:
 - Só mudar o voxel ou a forma de ler o E57 muda o erro do DAP em cerca de 0,7 cm. Diferenças menores que isso não têm significado.
 - Os testes automáticos verificam o código, não a ciência.
 
+## Marcas de confiança (coluna `flags` e colunas da tela e da planilha)
+
+O programa agora diz quando uma medida é menos segura. Elas aparecem na tabela do passo 5 (em laranja, e a árvore em laranja na vista 3D) e na planilha exportada (`confianca`, `chao_medido`, `altura_estimada`):
+
+- **`TILT_CORRECTED`**: o tronco está inclinado (10° ou mais) e o DAP foi medido perpendicular a ele. Só informa; não baixa a confiança.
+- **`LOW_DENSITY`** (confiança baixa, com `REVIEW`): poucos pontos no tronco. O programa relaxou os filtros para não perder a árvore, mas o círculo é menos confiável.
+- **`GROUND_UNMEASURED`** (confiança baixa, com `REVIEW`): sob a base da árvore o solo só foi interpolado, não medido. A altura pode estar errada.
+- **`HEIGHT_ESTIMATED`**: o tronco não foi seguido até o topo e a altura veio da copa (no máximo 4 m acima do que o tronco mostrou). Pede `REVIEW` quando isso acrescentou mais de 2 m.
+
+Regras novas de medição (pacotes 2 e 3):
+
+- O DAP é medido **0,30 m acima da última raiz-escora** (antes, 0,10 m).
+- Em tronco inclinado, o DAP é perpendicular ao eixo. A inclinação máxima aceita continua **40°** (`max_lean_deg`). Aceitar até 60° aumentou os falsos positivos e o erro do DAP nos dados reais (ver [Validação do pacote 2](VALIDACAO_PACOTES.md)); 60° só existe como ajuste e **ainda não é suportado pelos dados**.
+- A detecção usa o recorte mais 2 m de margem, mas só entram árvores com o centro dentro do recorte. Árvores na borda perdem menos pontos.
+- A altura é medida a partir do chão sob a base de cada árvore. O rastreio do tronco aceita lacunas de até 1,5 m.
+
 ## Onde o programa ainda não foi testado
 
 - **Só manguezal baixo de franja em Guaratiba.** Em outras florestas (por exemplo, no Pará), os parâmetros podem não servir. Confira as primeiras parcelas com cuidado.
@@ -33,8 +49,8 @@ O que esses números significam na prática:
 
 - **Passo 4 (classes)**: a separação de solo, folhas, troncos e raízes está em construção. Na nuvem exportada, a classe fica 0.
 - **Espécie e condição (viva ou morta)** são marcadas à mão. A cor e a intensidade do arquivo aparecem na vista (*Cor real* e *Intensidade*), mas não entram em nenhum cálculo. Se o arquivo não tem cor ou intensidade, o botão fica desligado.
-- **Volume de raízes e pneumatóforos**: não é calculado.
-- **Árvores com vários troncos**: cada tronco conta como uma árvore. O DAP médio da parcela usa o fuste de área basal média.
+- **Volume de raízes e pneumatóforos**: segue exploratório. Não use o volume de raiz como resultado.
+- **Árvores com vários troncos**: fustes a menos de 0,5 m na base são agrupados em uma árvore (coluna `arvore_id`). A planilha `arvores_por_arvore.csv` tem uma linha por árvore (DAPs dos fustes em `dbhs_cm`, DAP equivalente e área basal somada). Fustes mais afastados contam como árvores separadas; confira o agrupamento no passo 5. O DAP médio da parcela ainda usa o fuste de área basal média.
 - **Mac com processador Intel e Linux**: não há instalador. Use o [código-fonte](DESENVOLVIMENTO.md).
 - **Instaladores sem assinatura digital**: o Windows e o Mac mostram um aviso de segurança na primeira vez (veja o [Manual](MANUAL.md#1-instalar)).
 

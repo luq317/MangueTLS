@@ -14,11 +14,14 @@ const COLUNAS = [
   ["circle_rmse_cm", "Erro", "Erro do círculo ajustado, em cm (quanto menor, melhor). Acima de 1,5 cm é destacado."],
   ["raiz", "Raiz", "R = o DAP foi medido acima da zona de raiz (raiz-escora): confira a altura da medida."],
   ["quality", "Qual.", "Índice de qualidade do fuste, de 0 a 1"],
+  ["confianca", "Conf.", "Confiança da medida. \"baixa\" (!): poucos pontos no tronco (LOW_DENSITY) ou medida marcada para revisão (REVIEW). Confira na vista 3D."],
+  ["chao_medido", "Chão", "Chão medido? \"não\": sob a base da árvore o solo só foi interpolado (GROUND_UNMEASURED); a altura pode estar errada."],
+  ["altura_estimada", "Alt. est.", "Altura estimada? \"sim\": o tronco não foi seguido até o topo e a altura veio da copa (HEIGHT_ESTIMATED)."],
 ];
-const PADRAO_ASC = new Set(["arc_deg", "stem_id", "sp", "cond"]);   // colunas em que o primeiro clique ordena do menor para o maior
+const PADRAO_ASC = new Set(["arc_deg", "stem_id", "sp", "cond", "chao_medido"]);   // colunas em que o primeiro clique ordena do menor para o maior
 const LIM_ARCO = 180, LIM_ERRO = 1.5;
 const PALETA_ARVORE = [0xff9f1c, 0xffe14d, 0x7cfc00, 0xff5a5a, 0x4d8bff, 0xc77dff];   // contorno dos fustes de uma mesma árvore (vários fustes)
-const COR = { normal: 0xffffff, selec: 0xff2bd6, removida: 0x555555, raiz: 0x00e5ff, velha: 0xb39ddb };   // contrastam com a rampa de altura da nuvem
+const COR = { normal: 0xffffff, selec: 0xff2bd6, removida: 0x555555, raiz: 0x00e5ff, baixa: 0xffa000, velha: 0xb39ddb };   // contrastam com a rampa de altura da nuvem
 
 const ESTILO = `
 #arv-tabela-caixa { max-height: 34vh; overflow: auto; border: 1px solid var(--borda); border-radius: 4px; margin-top: 8px; }
@@ -31,6 +34,7 @@ const ESTILO = `
 #arv-tabela tr.rem td { color: #777; text-decoration: line-through; }
 #arv-tabela td.ruim { color: var(--aviso); font-weight: 600; }
 #arv-tabela td.raiz { color: #40c8e8; font-weight: 700; }
+#arv-tabela td.baixa { color: #ffa000; font-weight: 700; }
 .arv-grupo { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 8px; }
 .arv-grupo .rot { color: var(--suave); font-size: 12px; min-width: 70px; }
 .arv-grupo button { padding: 3px 9px !important; }
@@ -86,6 +90,7 @@ export async function monta(ctx) {
     <div id="arv-dica" class="nota"></div>
     <div id="arv-tabela-caixa"><table id="arv-tabela"><thead></thead><tbody></tbody></table></div>
     <div id="arv-resumo" class="nota"></div>
+    <div id="arv-legenda" class="nota"><b style="color:#ffa000">Laranja</b> na vista 3D e <b style="color:#ffa000">! baixa</b> na tabela: medida de baixa confiança (poucos pontos no tronco ou marcada para revisão); confira. <b>Chão não</b>: o solo sob a árvore foi só interpolado, não medido. <b>Alt. est. sim</b>: a altura veio da copa, não do tronco seguido até o topo. <b style="color:#40c8e8">R</b>: DAP medido acima de raízes-escora.</div>
     <button id="arv-seguir" class="principal">Ir para o passo 6: Relatório</button>`;
   const q = (s) => painel.querySelector(s);
   const usuario = q("#arv-user");
@@ -146,10 +151,10 @@ export async function monta(ctx) {
 
   function resumo() {
     const ativas = lista.filter((a) => !a.deleted);
-    const ruins = ativas.filter((a) => (a.arc_deg != null && a.arc_deg < LIM_ARCO) || (a.circle_rmse_cm != null && a.circle_rmse_cm > LIM_ERRO) || a.raiz).length;
+    const ruins = ativas.filter((a) => (a.arc_deg != null && a.arc_deg < LIM_ARCO) || (a.circle_rmse_cm != null && a.circle_rmse_cm > LIM_ERRO) || a.raiz || a.confianca === "baixa" || a.chao_medido === "não" || a.altura_estimada === "sim").length;
     const nArv = new Set(ativas.map((a) => a.arvore_id)).size;
     q("#arv-resumo").innerHTML = lista.length
-      ? `${nArv} árvores (${ativas.length} fustes; ${lista.length - ativas.length} removidos). ${ruins} com algum indicador a conferir (arco, erro ou raiz); ordene a tabela clicando no título da coluna.`
+      ? `${nArv} árvores (${ativas.length} fustes; ${lista.length - ativas.length} removidos). ${ruins} com algum indicador a conferir (arco, erro, raiz ou marcas de confiança); ordene a tabela clicando no título da coluna.`
       : "Nenhuma árvore ainda. Clique em Detectar troncos.";
     q("#arv-nsel").textContent = sel.size ? `${sel.size} selecionada(s)` : "";
   }
@@ -176,7 +181,10 @@ export async function monta(ctx) {
         `<td>${a.stem_id}</td><td>${a.sp}</td><td>${a.cond}</td><td>${num(a.dbh_cm)}</td><td>${num(a.height_m)}</td>` +
         `<td class="${arcoRuim ? "ruim" : ""}">${a.arc_deg == null ? "–" : Math.round(a.arc_deg)}</td>` +
         `<td class="${erroRuim ? "ruim" : ""}">${num(a.circle_rmse_cm, 2)}</td>` +
-        `<td class="${a.raiz ? "raiz" : ""}">${a.raiz ? "R" : ""}</td><td>${num(a.quality, 2)}</td></tr>`;
+        `<td class="${a.raiz ? "raiz" : ""}">${a.raiz ? "R" : ""}</td><td>${num(a.quality, 2)}</td>` +
+        `<td class="${a.confianca === "baixa" ? "baixa" : ""}">${a.confianca === "baixa" ? "! baixa" : ""}</td>` +
+        `<td class="${a.chao_medido === "não" ? "baixa" : ""}">${a.chao_medido === "não" ? "não" : ""}</td>` +
+        `<td class="${a.altura_estimada === "sim" ? "baixa" : ""}">${a.altura_estimada === "sim" ? "sim" : ""}</td></tr>`;
     }).join("");
     tb.querySelectorAll("tr").forEach((tr) => tr.addEventListener("click", (ev) => {
       const id = parseInt(tr.dataset.id, 10);
@@ -222,7 +230,7 @@ export async function monta(ctx) {
     for (const a of lista) {
       const h = a.height_m != null ? Math.max(a.height_m, 1.5) : 3;
       const s = sel.has(a.stem_id);
-      const c = new T.Color(a.deleted ? COR.removida : s ? COR.selec : desatualizadas ? COR.velha : a.raiz ? COR.raiz : COR.normal).toArray();
+      const c = new T.Color(a.deleted ? COR.removida : s ? COR.selec : desatualizadas ? COR.velha : a.confianca === "baixa" ? COR.baixa : a.raiz ? COR.raiz : COR.normal).toArray();
       const multi = !a.deleted && !s && !desatualizadas && porArvore.get(a.arvore_id) > 1;   // fustes da mesma árvore: mesma cor de contorno
       const cAnel = multi ? new T.Color(PALETA_ARVORE[(a.arvore_id || 0) % PALETA_ARVORE.length]).toArray() : c;
       const bs = base(a), ex = eixo(a);
@@ -265,7 +273,7 @@ export async function monta(ctx) {
       const bs = base(a);
       m4.compose(new T.Vector3(bs[0], bs[1], bs[2]), q, new T.Vector3(r, r, h / eixo(a)[2]));
       inst.setMatrixAt(i, m4);
-      inst.setColorAt(i, cc.setHex(a.deleted ? COR.removida : s ? COR.selec : desatualizadas ? COR.velha : a.raiz ? COR.raiz : COR.normal));
+      inst.setColorAt(i, cc.setHex(a.deleted ? COR.removida : s ? COR.selec : desatualizadas ? COR.velha : a.confianca === "baixa" ? COR.baixa : a.raiz ? COR.raiz : COR.normal));
     });
     inst.renderOrder = 10; inst.frustumCulled = false;
     grupo.add(inst);
@@ -276,7 +284,7 @@ export async function monta(ctx) {
       const p = [], k = [];
       for (const a of alvos) {
         p.push(a.x, a.y, zBase(a) + 1.5);
-        k.push(...cc.setHex(a.deleted ? COR.removida : selecionada ? COR.selec : desatualizadas ? COR.velha : a.raiz ? COR.raiz : COR.normal).toArray());
+        k.push(...cc.setHex(a.deleted ? COR.removida : selecionada ? COR.selec : desatualizadas ? COR.velha : a.confianca === "baixa" ? COR.baixa : a.raiz ? COR.raiz : COR.normal).toArray());
       }
       const gp = new T.BufferGeometry();
       gp.setAttribute("position", new T.Float32BufferAttribute(p, 3));

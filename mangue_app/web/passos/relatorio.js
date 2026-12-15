@@ -4,7 +4,8 @@ const fmt = (v, d) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits:
 const ROTULOS = {
   relatorio_pdf: ["Relatório (PDF)", "pdf"],
   relatorio_html: ["Relatório (HTML)", "abrir"],
-  arvores_csv: ["Árvores corrigidas (CSV)", "baixar"],
+  arvores_csv: ["Fustes (CSV): uma linha por tronco, com confiança, chão medido e altura estimada", "baixar"],
+  arvores_por_arvore_csv: ["Árvores (CSV): uma linha por árvore, com os DAPs dos fustes", "baixar"],
   resumo_csv: ["Resumo da parcela (CSV)", "baixar"],
   laz: ["Nuvem com árvore e classe por ponto (LAZ)", "baixar"],
   correcoes_json: ["Histórico de correções (JSON)", "baixar"],

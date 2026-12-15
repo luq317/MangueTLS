@@ -109,7 +109,7 @@ Clique em **Colorir pela altura acima do solo** para conferir: o chão deve fica
 
 ## 7. Passo 5: árvores e DAP
 
-Clique em **Detectar troncos e medir o DAP**. O programa procura troncos em várias alturas, descarta raízes-escora e mede o DAP. Quando a raiz mais alta passa de 1,30 m, o DAP é medido logo acima dela.
+Clique em **Detectar troncos e medir o DAP**. O programa procura troncos em várias alturas, descarta raízes-escora e mede o DAP. Quando a raiz mais alta passa de 1,30 m, o DAP é medido 0,30 m acima dela. Árvores com marca de baixa confiança aparecem em laranja na vista 3D; veja as [limitações](LIMITACOES.md).
 
 ![Árvores detectadas](img/manual/08_arvores_detectadas.jpg)
 
@@ -126,6 +126,9 @@ Cada árvore aparece na vista 3D (quadrado branco e eixo do tronco) e numa linha
 | **Erro** | erro do ajuste do círculo |
 | **Raiz** | `R` quando o DAP foi medido acima de raízes-escora |
 | **Qual.** | nota geral de qualidade, de 0 a 1 |
+| **Conf.** | `! baixa` (laranja) quando há poucos pontos no tronco ou a medida foi marcada para revisão |
+| **Chão** | `não` quando o solo sob a árvore foi só interpolado, não medido |
+| **Alt. est.** | `sim` quando a altura veio da copa e não do tronco seguido até o topo |
 
 Clique no título de uma coluna para ordenar. Ordene por **Arco**, **Erro** ou **Qual.** para conferir primeiro as árvores mais duvidosas.
 

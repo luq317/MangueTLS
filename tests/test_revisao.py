@@ -510,3 +510,21 @@ def test_restaurar_sem_arvore_id_recalcula(cli):
     t = s.tabela()
     assert t["arvore_id"].notna().all()
     assert len(s.tabela_arvores()) == t["arvore_id"].nunique()
+
+
+def test_marcas_de_confianca_na_revisao(cli):
+    """Colunas confianca, chao_medido e altura_estimada saem das marcas (flags) de cada fuste."""
+    s = cli.app.state.estado.projeto.sessao
+    assert len(s.stems) >= 3
+    s.stems[0]["flags"] = ""
+    s.stems[1]["flags"] = "LOW_DENSITY;REVIEW"
+    s.stems[2]["flags"] = "GROUND_UNMEASURED;REVIEW;HEIGHT_ESTIMATED"
+    for st in s.stems[3:]:
+        st["flags"] = "TILT_CORRECTED"
+    a = {x["stem_id"]: x for x in arvores(cli)}
+    i0, i1, i2 = (s.stems[k]["stem_id"] for k in range(3))
+    assert (a[i0]["confianca"], a[i0]["chao_medido"], a[i0]["altura_estimada"]) == ("normal", "sim", "não")
+    assert a[i1]["confianca"] == "baixa" and a[i1]["chao_medido"] == "sim"
+    assert (a[i2]["confianca"], a[i2]["chao_medido"], a[i2]["altura_estimada"]) == ("baixa", "não", "sim")
+    for st in s.stems[3:]:
+        assert a[st["stem_id"]]["confianca"] == "normal"  # inclinacao corrigida sozinha nao baixa a confianca

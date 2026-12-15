@@ -384,6 +384,7 @@ export function monta(ctx) {
   ligaMouse(true); atualizaFaixa(); mostra(); redesenha();
   return () => {
     fimArrasto(null, true); para(); ligaMouse(false); limpaDesenho();
+    if (cena && cena.cameraNormal) cena.cameraNormal();   // a vista de cima distante (com zoom) não passa para os outros passos
     if (cena && cena.pedeQuadro) cena.pedeQuadro();
   };   // limpeza ao sair do passo (se o app a chamar)
 }

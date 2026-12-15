@@ -152,6 +152,13 @@ export function criaVista(container, opc = {}) {
   // Vista de cima quase ortogonal: a câmera fica a >= 10x a amplitude de altura acima da nuvem e o zoom da câmera
   // compensa a distância, para a área ficar do mesmo tamanho na tela. Assim a copa não se afasta do contorno traçado no chão.
   // dAjuste: distância do alvo que enche a tela com zoom 1.
+  // Zoom 1 e planos de corte/distância máxima do enquadramento 3D normal (usado por enquadra() e cameraNormal()).
+  function planosNormais(raio) {
+    camera.zoom = 1;
+    camera.near = raio / 1000; camera.far = raio * 50;
+    camera.updateProjectionMatrix();
+    ctl.minDistance = 0.5; ctl.maxDistance = raio * 10;
+  }
   function topoDistante(cx, cy, zAlvo, dAjuste) {
     const D = Math.max(dAjuste, 10 * (estado.zhi - estado.zlo) + Math.max(0, estado.zhi - zAlvo));
     ctl.target.set(cx, cy, zAlvo);
@@ -224,10 +231,8 @@ export function criaVista(container, opc = {}) {
       const raio = Math.max(tam.x, tam.y, tam.z, 1);
       ctl.target.copy(centro);
       camera.position.set(centro.x + raio * 0.9, centro.y - raio * 0.9, centro.z + raio * 0.7);
-      camera.zoom = 1;
-      camera.near = raio / 1000; camera.far = raio * 50;
-      camera.updateProjectionMatrix();
-      ctl.minDistance = 0.5; ctl.maxDistance = raio * 10;
+      estado.raio = raio;
+      planosNormais(raio);
       ctl.update();
       sujo = true;
       if (cena.aoEnquadrar) cena.aoEnquadrar({ zlo: box.min.z, zhi: box.max.z, tam: tam.toArray() });
@@ -241,6 +246,16 @@ export function criaVista(container, opc = {}) {
       const dAjuste = Math.max(1.15 * Math.max((y1 - y0) / t, (x1 - x0) / (t * Math.max(camera.aspect, 0.1))), 2);   // distância que enche a tela com zoom 1
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
       topoDistante(cx, cy, estado.zlo, dAjuste);
+    },
+    // Desfaz a vista de cima distante: volta ao zoom 1 e aos planos normais, aproximando a câmera para a tela parecer a mesma.
+    cameraNormal() {
+      if (camera.zoom !== 1) {
+        const dir = camera.position.clone().sub(ctl.target);
+        camera.position.copy(ctl.target).add(dir.multiplyScalar(1 / camera.zoom));
+      }
+      planosNormais(estado.raio || Math.max(...estado.extent, 1));
+      ctl.update();
+      sujo = true;
     },
     olhaDeCima() {   // mesma área na tela, mas com a câmera longe (quase mapa)
       const dAjuste = camera.position.distanceTo(ctl.target) / camera.zoom;

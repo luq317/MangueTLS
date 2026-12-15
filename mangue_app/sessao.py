@@ -555,7 +555,8 @@ class Sessao:
         ax = np.array([s["axis_dx"], s["axis_dy"], s["axis_dz"]], float)
         bx, by = s["_bx"], s["_by"]
         P = self.xyz_n
-        rp, arc = fit_dbh_perpendicular(P, (float(np.polyval(bx, 0.0)), float(np.polyval(by, 0.0))), ax, h - 0.05, h + 0.05, s["_r"], self.p)
+        fallback = False
+        rp, arc = fit_dbh_perpendicular(P, (float(np.polyval(bx, 0.0)), float(np.polyval(by, 0.0))), ax, h - 0.05, h + 0.05, s["_r"] * cl, self.p)
         if rp is None:
             cx0, cy0 = self._axis_xy(s, h)
             rmax = max(0.35, 2.2 * s["_r"] + 0.1)
@@ -564,16 +565,20 @@ class Sessao:
             if fit is None or not (0.012 <= fit[2] <= 0.45) or fit[4] < 90:
                 return None
             rp, arc = fit[2] * cl, fit[4]
+            fallback = True
+            rmse_h = 100 * fit[3] * cl
         if not (0.012 <= rp <= 0.45):
             return None
         cx, cy = self._axis_xy(s, h)
         self._empilhar()
         old = s["dbh_cm"]
-        s.update(x=cx, y=cy, dbh_cm=200 * rp, dbh_height_m=float(h), basal_area_m2=math.pi * rp ** 2, arc_deg=arc, _r=rp)
+        s.update(x=cx, y=cy, dbh_cm=200 * rp, dbh_height_m=float(h), basal_area_m2=math.pi * rp ** 2, arc_deg=arc, _r=rp / cl)  # _r fica horizontal (como no motor)
+        if fallback:
+            s["circle_rmse_cm"] = rmse_h
         if s["origem"] == "auto":
             s["origem"] = "auto+remedido"
         drop = {"REVIEW", "NO_SLICE_AT_DBH", "DBH_EXTRAPOLATED", "HIGH_DBH_HEIGHT", "ROOT_ADJUSTED"}
-        s["flags"] = ";".join(dict.fromkeys([f for f in s["flags"].split(";") if f and f not in drop] + ["TILT_CORRECTED"]))
+        s["flags"] = ";".join(dict.fromkeys([f for f in s["flags"].split(";") if f and f not in drop] + ["TILT_CORRECTED"] + (["LOW_ARC"] if fallback else [])))
         s["quality"] = max(s["quality"], 0.6)
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="remedir", id=sid, h=h, dbh_antes=round(old, 2), dbh_depois=round(200 * rp, 2)))
         return dict(dbh=200 * rp, rmse_cm=float(s.get("circle_rmse_cm") or float("nan")), arc=arc)

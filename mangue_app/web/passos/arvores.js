@@ -217,7 +217,8 @@ export async function monta(ctx) {
       const s = sel.has(a.stem_id);
       const c = new T.Color(a.deleted ? COR.removida : s ? COR.selec : desatualizadas ? COR.velha : a.raiz ? COR.raiz : COR.normal).toArray();
       const bs = base(a), ex = eixo(a);
-      seg(bs, [bs[0] + h * ex[0], bs[1] + h * ex[1], bs[2] + h * ex[2]], c);
+      const hl = h / ex[2];   // comprimento ao longo do eixo para chegar à altura vertical h
+      seg(bs, [bs[0] + hl * ex[0], bs[1] + hl * ex[1], bs[2] + hl * ex[2]], c);
       const r = Math.max((a.dbh_cm || 10) / 200, 0.05) * (s ? 1.8 : 1.3);
       const hd = a.dbh_height_m != null ? a.dbh_height_m : 1.3;
       const ctr = [bs[0] + hd * ex[0], bs[1] + hd * ex[1], bs[2] + hd * ex[2]];
@@ -253,7 +254,7 @@ export async function monta(ctx) {
       const q = new T.Quaternion();
       if (a.axis_dz != null && a.axis_dx != null && a.axis_dy != null) q.setFromUnitVectors(new T.Vector3(0, 0, 1), new T.Vector3(a.axis_dx, a.axis_dy, a.axis_dz).normalize());
       const bs = base(a);
-      m4.compose(new T.Vector3(bs[0], bs[1], bs[2]), q, new T.Vector3(r, r, h));
+      m4.compose(new T.Vector3(bs[0], bs[1], bs[2]), q, new T.Vector3(r, r, h / eixo(a)[2]));
       inst.setMatrixAt(i, m4);
       inst.setColorAt(i, cc.setHex(a.deleted ? COR.removida : s ? COR.selec : desatualizadas ? COR.velha : a.raiz ? COR.raiz : COR.normal));
     });

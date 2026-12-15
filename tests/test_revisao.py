@@ -447,3 +447,12 @@ def test_restaura_sem_campos_novos():
     assert pd.isna(t["axis_dz"].iloc[0])  # ausente: o desenho trata como vertical
     s2.xyz_n = s.xyz_n
     assert s2.remedir(1, 1.3) is not None
+
+
+def test_remedir_inclinado_50_duas_vezes():
+    s = _sessao_inclinada(50)
+    assert s.stems[0]["lean_deg"] >= 45
+    r1 = s.remedir(1, 1.3)
+    assert r1 is not None and abs(r1["dbh"] - 30.0) <= 1.5
+    r2 = s.remedir(1, 1.3)
+    assert r2 is not None and abs(r2["dbh"] - r1["dbh"]) <= 0.5

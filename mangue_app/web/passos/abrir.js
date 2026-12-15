@@ -1,4 +1,5 @@
 // Passo 1: escolher a nuvem num seletor de arquivos (ou digitar o caminho), ou reabrir um projeto recente, e carregar a vista 3D.
+import { duracao } from "../api.js";
 const tamanho = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(0) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB");
 
 export async function monta(ctx) {
@@ -83,12 +84,15 @@ export async function monta(ctx) {
     });
   }).catch(() => {});
 
-  function mostraResultado(r) {
+  function mostraResultado(r, ms) {
     const res = q("#ab-res");
     res.innerHTML =
       `Projeto aberto: <b>${(r.n || 0).toLocaleString("pt-BR")}</b> pontos` +
+      (ms != null ? ` em <b>${duracao(ms)}</b>` : "") +
       (r.reaberto ? " (restaurado do cache, com recorte e árvores)." : ".") +
+      (r.pasta ? `<br><small>Pasta do projeto (com o <code>log.txt</code>): <span id="ab-pasta-proj"></span></small>` : "") +
       ` <br><button id="ab-seguir" class="principal">Ir para o passo 2: Recortar</button>`;
+    if (r.pasta) q("#ab-pasta-proj").textContent = r.pasta;
     q("#ab-seguir").addEventListener("click", () => ctx.vaiPara("recorte"));
     const ultima = estado.ultimaAbertura;
     for (const texto of [r.aviso_cor, r.aviso_camadas]) {
@@ -175,7 +179,7 @@ export async function monta(ctx) {
         api.registro("amostra_na_tela", (Date.now() - t0) / 1000).catch((e) => console.warn("registro amostra_na_tela:", e.message));
       }
       msg.textContent = "";
-      mostraResultado(res);
+      mostraResultado(res, Date.now() - t0);
       avisa("Nuvem aberta.", "ok");
     } catch (e) {
       msg.textContent = "";

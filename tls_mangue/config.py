@@ -48,6 +48,7 @@ class Params:
     root_attach_margin: float = 0.12  # m. Margem para considerar que uma cadeia encosta no tronco
     root_radius_ratio: float = 1.5  # o tronco precisa ter raio >= esta razao x o da cadeia candidata a raiz
     root_extrapolate: float = 1.5   # m. Quanto o eixo da cadeia candidata a raiz e prolongado para cima
+    multi_stem_dist: float = 0.5    # m. Fustes com bases mais proximas que isso formam uma arvore
     merge_radius: float = 0.12      # m. Cadeias mais proximas que isso sao duplicatas
 
     # ---- 5. DAP (altura de medicao adaptativa) ----

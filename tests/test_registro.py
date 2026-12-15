@@ -68,3 +68,9 @@ def test_interpreta_velocidade():
     from mangue_app.registro import interpreta_linha
     assert interpreta_linha("VELOCIDADE 123.4") == ("velocidade", 123.4)
     assert interpreta_linha("VELOCIDADE abc") is None
+
+
+@pytest.mark.parametrize("evento", ["x\nINFO falso", "com espaco", "a" * 65, "", "a/b"])
+def test_registro_recusa_evento_fora_do_padrao(tmp_path, evento):
+    cli = TestClient(criar_app(tmp_path / "projetos"))
+    assert cli.post("/api/registro", json=dict(evento=evento, segundos=1.0)).status_code == 422

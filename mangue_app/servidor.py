@@ -168,7 +168,7 @@ class AbrirIn(BaseModel):
 
 
 class RegistroIn(BaseModel):
-    evento: str = Field(max_length=80)
+    evento: str = Field(pattern=r"^[\w.-]{1,64}$")  # sem espaco nem quebra de linha: nao forja linha no log.txt
     segundos: float
 
 

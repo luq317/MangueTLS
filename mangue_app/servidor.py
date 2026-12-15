@@ -216,18 +216,30 @@ def _quantiza(v, lo, hi):
     return np.clip((v - lo) / (hi - lo) * 255.0, 0, 255).astype(np.uint8)
 
 
-def _empacota(sess, xyz, valores, modo, total, n_pedido):
+def _empacota(sess, xyz, valores, modo, total, n_pedido, so_recorte=False):
     xyz = np.ascontiguousarray(xyz, dtype="<f4")
-    valores = np.ascontiguousarray(valores, dtype=np.uint8)
+    valores = np.ascontiguousarray(valores, dtype=np.uint8)  # modo rgb: (n, 3), intercalado r g b
     n = len(xyz)
     ext = (sess.raw.max(0) - sess.raw.min(0)).tolist() if sess.raw is not None and len(sess.raw) else [0, 0, 0]
-    cab = dict(n=n, campos=["x", "y", "z", "valor"], tipos=["f4", "f4", "f4", "u1"], modo=modo, extent=ext,
+    campos, tipos = (["x", "y", "z", "r", "g", "b"], ["f4"] * 3 + ["u1"] * 3) if modo == "rgb" else (["x", "y", "z", "valor"], ["f4"] * 3 + ["u1"])
+    cab = dict(n=n, campos=campos, tipos=tipos, modo=modo, extent=ext,
                origin=sess.origin.tolist(), total=int(total), limite=LIMITE_AMOSTRA)
+    if so_recorte:
+        cab["so_recorte"] = True
     return Response(content=json.dumps(limpa(cab)).encode("utf-8") + b"\n" + xyz.tobytes() + valores.tobytes(),
                     media_type="application/octet-stream")
 
 
-def _valores(sess, xyz, modo, zlim):
+def _valores(sess, xyz, modo, zlim, idx=None):
+    """idx: indices de sess.raw dos pontos de xyz; so os modos rgb e intensidade precisam deles."""
+    if modo == "rgb":
+        if sess.rgb is None:
+            raise ErroApi(400, "Este arquivo não tem cor.")
+        return sess.rgb[idx]
+    if modo == "intensidade":
+        if sess.inten is None:
+            raise ErroApi(400, "Este arquivo não tem intensidade.")
+        return (sess.inten[idx] >> 8).astype(np.uint8)
     if modo == "altura":
         return _quantiza(xyz[:, 2], *zlim)
     if modo == "altura_norm":  # altura acima do solo (0 a 20 m); sem MDT calculado, cai para zeros
@@ -402,31 +414,36 @@ def criar_app(projetos=None, nuvem_inicial=None):
         return dict(camadas=camadas, sugeridas=escolher_scans(scans))
 
     @app.get("/api/nuvem/amostra")
-    def nuvem_amostra(n: int = LIMITE_AMOSTRA, modo: str = "altura"):
+    def nuvem_amostra(n: int = LIMITE_AMOSTRA, modo: str = "altura", recorte: int = 0):
         s = sessao()
         if modo not in MODOS:
             raise ErroApi(400, f"Modo desconhecido: {modo}. Use: {', '.join(MODOS)}.")
-        if modo in ("rgb", "intensidade"):
-            raise ErroApi(400, f"O modo \"{modo}\" ainda nao esta disponivel: a nuvem reduzida guarda so x, y e z.")
         n = max(1, min(int(n), LIMITE_AMOSTRA))
-        xyz = s.disp
+        zlim = (float(s.raw[:, 2].min()), float(s.raw[:, 2].max()))
+        if recorte:  # so os pontos dentro do recorte, sorteados como a tela se passarem de n
+            dentro = np.flatnonzero(s.mask(s.raw))
+            idx = dentro[s._indices_tela(len(dentro), n)]
+            return _empacota(s, s.raw[idx], _valores(s, s.raw[idx], modo, zlim, idx), modo, len(dentro), n, so_recorte=True)
+        xyz, idx = s.disp, s.disp_idx if modo in ("rgb", "intensidade") else None  # idx so serve a cor e a intensidade
         if len(xyz) > n:
-            xyz = xyz[_escolhe(len(xyz), n)]
-        zmin, zmax = float(s.raw[:, 2].min()), float(s.raw[:, 2].max())
-        return _empacota(s, xyz, _valores(s, xyz, modo, (zmin, zmax)), modo, len(s.raw), n)
+            sel = _escolhe(len(xyz), n)
+            xyz, idx = xyz[sel], (idx[sel] if idx is not None else None)
+        return _empacota(s, xyz, _valores(s, xyz, modo, zlim, idx), modo, len(s.raw), n)
 
     @app.get("/api/nuvem/regiao")
     def nuvem_regiao(x0: float, y0: float, x1: float, y1: float, n: int = LIMITE_AMOSTRA, modo: str = "altura"):
         s = sessao()
-        if modo not in ("altura", "altura_norm", "arvore", "classe"):
+        if modo not in MODOS:
             raise ErroApi(400, f"Modo nao disponivel para regiao: {modo}.")
         n = max(1, min(int(n), LIMITE_AMOSTRA))
         xa, xb, ya, yb = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
         m = (s.raw[:, 0] >= xa) & (s.raw[:, 0] <= xb) & (s.raw[:, 1] >= ya) & (s.raw[:, 1] <= yb)
-        xyz = s.raw[m]
-        if len(xyz) > n:
-            xyz = xyz[_escolhe(len(xyz), n)]
-        return _empacota(s, xyz, _valores(s, xyz, modo, (float(s.raw[:, 2].min()), float(s.raw[:, 2].max()))), modo, int(m.sum()), n)
+        idx = np.flatnonzero(m)
+        total = len(idx)
+        if total > n:
+            idx = idx[_escolhe(total, n)]
+        xyz = s.raw[idx]
+        return _empacota(s, xyz, _valores(s, xyz, modo, (float(s.raw[:, 2].min()), float(s.raw[:, 2].max())), idx), modo, total, n)
 
     # ---- recorte
     @app.post("/api/registro", status_code=204)

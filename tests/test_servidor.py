@@ -194,14 +194,79 @@ def test_amostra_limita_pontos(nuvem, tmp_path):
 
 
 def test_amostra_sintetica_formato(nuvem, tmp_path):
-    cli = TestClient(criar_app())
+    app = criar_app()
+    cli = TestClient(app)
     abre(cli, nuvem, tmp_path / "p")
+    app.state.estado.projeto.sessao.rgb = None
     r = cli.get("/api/nuvem/amostra", params=dict(n=5000, modo="altura"))
     cab, xyz, v = le_binario(r.content)
     assert cab["n"] == 5000 and len(cab["origin"]) == 3 and len(cab["extent"]) == 3
     assert cab["campos"][:3] == ["x", "y", "z"]
     assert v.max() <= 255 and v.min() >= 0
-    assert cli.get("/api/nuvem/amostra", params=dict(modo="rgb")).status_code == 400
+    r = cli.get("/api/nuvem/amostra", params=dict(modo="rgb"))
+    assert r.status_code == 400 and "não tem cor" in r.json()["erro"]
+
+
+def abre_com_atributos(nuvem, tmp_path):
+    """Abre a nuvem sintetica e poe cor e intensidade conhecidas na sessao (alinhadas com raw)."""
+    app = criar_app()
+    cli = TestClient(app)
+    abre(cli, nuvem, tmp_path / "p")
+    s = app.state.estado.projeto.sessao
+    rng = np.random.default_rng(3)
+    s.rgb = rng.integers(0, 256, (len(s.raw), 3), dtype=np.uint8)
+    s.inten = rng.integers(0, 65536, len(s.raw)).astype(np.uint16)
+    return cli, s
+
+
+def test_amostra_rgb_formato(nuvem, tmp_path):
+    cli, s = abre_com_atributos(nuvem, tmp_path)
+    r = cli.get("/api/nuvem/amostra", params=dict(n=2000, modo="rgb"))
+    assert r.status_code == 200
+    i = r.content.index(b"\n")
+    cab = json.loads(r.content[:i])
+    n = cab["n"]
+    assert cab["campos"] == ["x", "y", "z", "r", "g", "b"] and cab["tipos"] == ["f4", "f4", "f4", "u1", "u1", "u1"]
+    corpo = r.content[i + 1:]
+    assert len(corpo) == n * 12 + n * 3
+    xyz = np.frombuffer(corpo[: n * 12], dtype="<f4").reshape(n, 3)
+    cor = np.frombuffer(corpo[n * 12:], dtype=np.uint8).reshape(n, 3)
+    pos = {tuple(p): k for k, p in enumerate(s.raw[s.disp_idx])}
+    for k in range(0, n, 97):
+        assert (cor[k] == s.rgb[s.disp_idx[pos[tuple(xyz[k])]]]).all()
+
+
+def test_amostra_intensidade(nuvem, tmp_path):
+    cli, s = abre_com_atributos(nuvem, tmp_path)
+    cab, xyz, v = le_binario(cli.get("/api/nuvem/amostra", params=dict(n=2000, modo="intensidade")).content)
+    pos = {tuple(p): k for k, p in enumerate(s.raw[s.disp_idx])}
+    for k in range(0, cab["n"], 97):
+        assert v[k] == s.inten[s.disp_idx[pos[tuple(xyz[k])]]] >> 8
+    cab2, xyz2, v2 = le_binario(cli.get("/api/nuvem/regiao", params=dict(x0=-50, y0=-50, x1=50, y1=50, n=500, modo="intensidade")).content)
+    assert cab2["n"] == len(v2) > 0
+
+
+def test_rgb_sem_cor_400(nuvem, tmp_path):
+    app = criar_app()
+    cli = TestClient(app)
+    abre(cli, nuvem, tmp_path / "p")
+    s = app.state.estado.projeto.sessao
+    s.rgb = s.inten = None
+    for modo, msg in (("rgb", "Este arquivo não tem cor."), ("intensidade", "Este arquivo não tem intensidade.")):
+        for rota in ("amostra", "regiao"):
+            r = cli.get(f"/api/nuvem/{rota}", params=dict(modo=modo, x0=-50, y0=-50, x1=50, y1=50))
+            assert r.status_code == 400 and r.json()["erro"] == msg
+
+
+def test_amostra_so_recorte(nuvem, tmp_path):
+    cli, s = abre_com_atributos(nuvem, tmp_path)
+    s.crop = dict(cx=float(s.raw[:, 0].mean()), cy=float(s.raw[:, 1].mean()), w=5.0, h=5.0, ang=0.0)
+    r = cli.get("/api/nuvem/amostra", params=dict(n=200, modo="altura", recorte=1))
+    cab, xyz, v = le_binario(r.content)
+    dentro = int(s.mask(s.raw).sum())
+    assert cab["so_recorte"] is True and cab["total"] == dentro and cab["n"] == min(200, dentro)
+    assert np.abs(xyz[:, 0] - s.crop["cx"]).max() <= 2.5 + 1e-3 and np.abs(xyz[:, 1] - s.crop["cy"]).max() <= 2.5 + 1e-3
+    assert "so_recorte" not in le_binario(cli.get("/api/nuvem/amostra", params=dict(n=10)).content)[0]
 
 
 def test_caminho_com_espaco_e_acento(nuvem, tmp_path):

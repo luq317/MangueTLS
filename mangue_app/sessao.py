@@ -12,7 +12,7 @@ from tls_mangue.config import Params
 from tls_mangue.io_clouds import read_cloud, thin_voxel
 from tls_mangue.preprocess import preprocess
 from tls_mangue.ground import build_dtm, normalize_height
-from tls_mangue.stems import detect_stems, _stem_height
+from tls_mangue.stems import detect_stems, _stem_height, fit_dbh_perpendicular
 
 log = logging.getLogger("mangue_app")
 
@@ -526,6 +526,9 @@ class Sessao:
         """Refaz o DAP do fuste a altura h (m) com as fatias de +-5 cm em torno do eixo."""
         self.garantir_solo()
         s = self.stems[sid - 1]
+        lean = s.get("lean_deg")
+        if lean is not None and lean == lean and lean >= self.p.tilt_min_deg and len(s.get("_bx", ())) >= 2 and s.get("axis_dz"):
+            return self._remedir_inclinado(s, sid, h, float(lean))
         cx0, cy0 = self._axis_xy(s, h) if s["origem"] == "auto" else (s["x"], s["y"])
         P = self.xyz_n
         rmax = max(0.35, 2.2 * s["_r"] + 0.1)
@@ -544,6 +547,36 @@ class Sessao:
         s["quality"] = max(s["quality"], 0.6)
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="remedir", id=sid, h=h, dbh_antes=round(old, 2), dbh_depois=round(200 * r, 2)))
         return dict(dbh=200 * r, rmse_cm=100 * rmse, arc=arc)
+
+    def _remedir_inclinado(self, s, sid, h, lean):
+        """Tronco inclinado (lean >= tilt_min_deg): h e a distancia ao longo do eixo e o circulo e ajustado no plano perpendicular a ele
+        (mesma regra do motor). Se o ajuste perpendicular for recusado, usa o circulo horizontal vezes cos(inclinacao)."""
+        cl = math.cos(math.radians(lean))
+        ax = np.array([s["axis_dx"], s["axis_dy"], s["axis_dz"]], float)
+        bx, by = s["_bx"], s["_by"]
+        P = self.xyz_n
+        rp, arc = fit_dbh_perpendicular(P, (float(np.polyval(bx, 0.0)), float(np.polyval(by, 0.0))), ax, h - 0.05, h + 0.05, s["_r"], self.p)
+        if rp is None:
+            cx0, cy0 = self._axis_xy(s, h)
+            rmax = max(0.35, 2.2 * s["_r"] + 0.1)
+            m = (np.abs(P[:, 2] - h * cl) <= 0.05) & (np.hypot(P[:, 0] - cx0, P[:, 1] - cy0) <= rmax)
+            fit = fit_circle(P[m][:, :2])
+            if fit is None or not (0.012 <= fit[2] <= 0.45) or fit[4] < 90:
+                return None
+            rp, arc = fit[2] * cl, fit[4]
+        if not (0.012 <= rp <= 0.45):
+            return None
+        cx, cy = self._axis_xy(s, h)
+        self._empilhar()
+        old = s["dbh_cm"]
+        s.update(x=cx, y=cy, dbh_cm=200 * rp, dbh_height_m=float(h), basal_area_m2=math.pi * rp ** 2, arc_deg=arc, _r=rp)
+        if s["origem"] == "auto":
+            s["origem"] = "auto+remedido"
+        drop = {"REVIEW", "NO_SLICE_AT_DBH", "DBH_EXTRAPOLATED", "HIGH_DBH_HEIGHT", "ROOT_ADJUSTED"}
+        s["flags"] = ";".join(dict.fromkeys([f for f in s["flags"].split(";") if f and f not in drop] + ["TILT_CORRECTED"]))
+        s["quality"] = max(s["quality"], 0.6)
+        self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="remedir", id=sid, h=h, dbh_antes=round(old, 2), dbh_depois=round(200 * rp, 2)))
+        return dict(dbh=200 * rp, rmse_cm=float(s.get("circle_rmse_cm") or float("nan")), arc=arc)
 
     def adicionar(self, x, y, h=1.3, dbh_manual=None):
         self.garantir_solo()
@@ -691,7 +724,8 @@ class Sessao:
 
     # ---------- 5. resumo e exportacao ----------
     def tabela(self):
-        cols = ["stem_id", "sp", "cond", "dbh_cm", "dbh_height_m", "height_m", "basal_area_m2", "quality", "flags", "origem", "deleted", "x", "y", "circle_rmse_cm", "arc_deg"]
+        cols = ["stem_id", "sp", "cond", "dbh_cm", "dbh_height_m", "height_m", "basal_area_m2", "quality", "flags", "origem", "deleted", "x", "y", "circle_rmse_cm", "arc_deg",
+                "lean_deg", "lean_az_deg", "axis_dx", "axis_dy", "axis_dz"]
         df = pd.DataFrame([{k: s.get(k) for k in cols} for s in self.stems], columns=cols)
         if len(df):
             df["x_utm"] = df.x + self.origin[0]; df["y_utm"] = df.y + self.origin[1]

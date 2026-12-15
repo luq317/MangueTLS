@@ -197,6 +197,15 @@ export async function monta(ctx) {
   }
 
   // ---------------------------------------------------------------- vista 3D
+  // pé do fuste no chão: x,y do registro é o eixo na altura vertical dbh_height_m (como no motor); com eixo inclinado recua pela inclinação
+  function base(a) {
+    const hd = a.dbh_height_m != null ? a.dbh_height_m : 1.3, dz = a.axis_dz;
+    if (dz == null || a.axis_dx == null || a.axis_dy == null || !(dz > 0)) return [a.x, a.y, zBase(a)];
+    return [a.x - hd * a.axis_dx / dz, a.y - hd * a.axis_dy / dz, zBase(a)];
+  }
+  function eixo(a) {   // vetor unitário do fuste (vertical se faltar o campo)
+    return (a.axis_dz != null && a.axis_dx != null && a.axis_dy != null && a.axis_dz > 0) ? [a.axis_dx, a.axis_dy, a.axis_dz] : [0, 0, 1];
+  }
   function zBase(a) { return a.z_chao != null ? a.z_chao : (cena.estado.zlo || 0); }
   function desenha3d() {
     if (!T || !cena || !cena.objetos3d) return;
@@ -204,15 +213,22 @@ export async function monta(ctx) {
     const pos = [], cor = [];
     const seg = (a, b, c) => { pos.push(...a, ...b); cor.push(...c, ...c); };
     for (const a of lista) {
-      const zb = zBase(a), h = a.height_m != null ? Math.max(a.height_m, 1.5) : 3;
+      const h = a.height_m != null ? Math.max(a.height_m, 1.5) : 3;
       const s = sel.has(a.stem_id);
       const c = new T.Color(a.deleted ? COR.removida : s ? COR.selec : desatualizadas ? COR.velha : a.raiz ? COR.raiz : COR.normal).toArray();
-      const zd = zb + (a.dbh_height_m != null ? a.dbh_height_m : 1.3);
-      seg([a.x, a.y, zb], [a.x, a.y, zb + h], c);
+      const bs = base(a), ex = eixo(a);
+      seg(bs, [bs[0] + h * ex[0], bs[1] + h * ex[1], bs[2] + h * ex[2]], c);
       const r = Math.max((a.dbh_cm || 10) / 200, 0.05) * (s ? 1.8 : 1.3);
-      for (let k = 0; k < 20; k++) {   // anel na altura da medida do DAP
-        const t0 = (k / 20) * 2 * Math.PI, t1 = ((k + 1) / 20) * 2 * Math.PI;
-        seg([a.x + r * Math.cos(t0), a.y + r * Math.sin(t0), zd], [a.x + r * Math.cos(t1), a.y + r * Math.sin(t1), zd], c);
+      const hd = a.dbh_height_m != null ? a.dbh_height_m : 1.3;
+      const ctr = [bs[0] + hd * ex[0], bs[1] + hd * ex[1], bs[2] + hd * ex[2]];
+      const ev = new T.Vector3(ex[0], ex[1], ex[2]);
+      const u = new T.Vector3().crossVectors(ev, new T.Vector3(0, 0, 1));
+      if (u.lengthSq() < 1e-9) u.set(1, 0, 0);
+      u.normalize();
+      const w = new T.Vector3().crossVectors(ev, u);
+      const pt = (ang) => [ctr[0] + r * (Math.cos(ang) * u.x + Math.sin(ang) * w.x), ctr[1] + r * (Math.cos(ang) * u.y + Math.sin(ang) * w.y), ctr[2] + r * (Math.cos(ang) * u.z + Math.sin(ang) * w.z)];
+      for (let k = 0; k < 20; k++) {   // anel na altura da medida do DAP, no plano perpendicular ao eixo
+        seg(pt((k / 20) * 2 * Math.PI), pt(((k + 1) / 20) * 2 * Math.PI), c);
       }
     }
     grupo = new T.Group();
@@ -233,7 +249,11 @@ export async function monta(ctx) {
     lista.forEach((a, i) => {
       const s = sel.has(a.stem_id), h = a.height_m != null ? Math.max(a.height_m, 1.5) : 3;
       const r = Math.max((a.dbh_cm || 10) / 200, 0.03) * (s ? 1.4 : 0.6);   // fino: só marca o eixo do fuste, sem esconder os pontos
-      m4.compose(new T.Vector3(a.x, a.y, zBase(a)), new T.Quaternion(), new T.Vector3(r, r, h));
+      // eixo inclinado: gira o cilindro (que aponta para +z, a vertical da cena) para o vetor axis_*; sem o campo, fica vertical
+      const q = new T.Quaternion();
+      if (a.axis_dz != null && a.axis_dx != null && a.axis_dy != null) q.setFromUnitVectors(new T.Vector3(0, 0, 1), new T.Vector3(a.axis_dx, a.axis_dy, a.axis_dz).normalize());
+      const bs = base(a);
+      m4.compose(new T.Vector3(bs[0], bs[1], bs[2]), q, new T.Vector3(r, r, h));
       inst.setMatrixAt(i, m4);
       inst.setColorAt(i, cc.setHex(a.deleted ? COR.removida : s ? COR.selec : desatualizadas ? COR.velha : a.raiz ? COR.raiz : COR.normal));
     });

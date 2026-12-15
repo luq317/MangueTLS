@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -394,3 +395,55 @@ def test_indicadores_qualidade(cli):
             nova = r.json()["arvore"]
             assert nova["arc_deg"] >= 90 and nova["circle_rmse_cm"] >= 0 and nova["raiz"] is False
             break
+
+
+# ---------- tronco inclinado (pacote 2) ----------
+def _sessao_inclinada(lean=30):
+    from mangue_app.sessao import Sessao
+    from tls_mangue.stems import detect_stems
+    from tests.test_inclinado import _tronco
+    s = Sessao()
+    s.xyz_n = _tronco(lean)
+    st, _ = detect_stems(s.xyz_n, s.p)
+    assert len(st) == 1
+    d = dict(st[0]); d.update(stem_id=1, sp="?", cond="?", deleted=False, origem="auto")
+    s.stems = [d]
+    return s
+
+
+def test_remedir_inclinado():
+    s = _sessao_inclinada(30)
+    assert s.stems[0]["lean_deg"] >= 10
+    r = s.remedir(1, 1.3)
+    assert r is not None
+    assert abs(r["dbh"] - 30.0) <= 1.5, r
+    assert abs(s.stems[0]["dbh_cm"] - 30.0) <= 1.5
+    assert "TILT_CORRECTED" in s.stems[0]["flags"].split(";")
+    # o motor horizontal daria ~34,6 cm (30/cos 30): a correcao tem de ser claramente menor
+    assert s.stems[0]["dbh_cm"] < 32.5
+    r2 = s.remedir(1, 1.6)
+    assert r2 is not None and abs(r2["dbh"] - 30.0) <= 1.5
+
+
+def test_tabela_traz_eixo():
+    s = _sessao_inclinada(30)
+    t = s.tabela()
+    for c in ("lean_deg", "lean_az_deg", "axis_dx", "axis_dy", "axis_dz"):
+        assert c in t.columns
+    assert t["axis_dz"].iloc[0] > 0
+
+
+def test_restaura_sem_campos_novos():
+    s = _sessao_inclinada(0)
+    est = s.estado()
+    for a in est["arvores"]:
+        for k in ("axis_dx", "axis_dy", "axis_dz", "lean_az_deg", "lean_deg"):
+            a.pop(k, None)
+    from mangue_app.sessao import Sessao
+    s2 = Sessao()
+    s2.restaurar(json.loads(json.dumps(est)))
+    t = s2.tabela()
+    assert len(t) == 1
+    assert pd.isna(t["axis_dz"].iloc[0])  # ausente: o desenho trata como vertical
+    s2.xyz_n = s.xyz_n
+    assert s2.remedir(1, 1.3) is not None

@@ -494,6 +494,7 @@ def measure_stem(ch, xyz_n, p, dtm=None, chao=None):
     height, height_occ = _stem_height(xyz_n, bx, by, zm, z.max(), p, dtm=dtm, info=info)
     if info.get("estimated"):
         flags.append("HEIGHT_ESTIMATED")
+    estimated_review = bool(info.get("review"))
     ground_unmeasured = False
     if chao is not None:
         bxy = (float(np.polyval(bx, 0.0)), float(np.polyval(by, 0.0)))
@@ -516,7 +517,7 @@ def measure_stem(ch, xyz_n, p, dtm=None, chao=None):
     if ch.get("frac_sparse", 0.0) > 0.5:
         flags.append("LOW_DENSITY")
     fl = set(flags)
-    if (q < p.min_quality or "LOW_DENSITY" in fl or ground_unmeasured or "DBH_EXTRAPOLATED" in fl or "HIGH_DBH_HEIGHT" in fl
+    if (q < p.min_quality or "LOW_DENSITY" in fl or ground_unmeasured or estimated_review or "DBH_EXTRAPOLATED" in fl or "HIGH_DBH_HEIGHT" in fl
             or ("FEW_SLICES" in fl and "LOW_ARC" in fl)):
         flags.append("REVIEW")
     return {
@@ -547,7 +548,10 @@ def _stem_height(xyz_n, bx, by, z0, z_chain_top, p, dtm=None, info=None):
             return 0.0
         return float(dtm(np.array([xt]), np.array([yt]))[0] - dtm(np.array([bxy[0]]), np.array([bxy[1]]))[0])
     cx = float(np.polyval(bx, z0)); cy = float(np.polyval(by, z0))
-    box = (np.abs(xyz_n[:, 0] - cx) < p.track_box) & (np.abs(xyz_n[:, 1] - cy) < p.track_box) & (xyz_n[:, 2] >= z0 - 0.1)
+    # a caixa acompanha o eixo ajustado (tronco inclinado sai da caixa fixa na base)
+    zc_ = np.maximum(xyz_n[:, 2], z0)
+    box = ((np.abs(xyz_n[:, 0] - np.polyval(bx, zc_)) < p.track_box) & (np.abs(xyz_n[:, 1] - np.polyval(by, zc_)) < p.track_box)
+           & (xyz_n[:, 2] >= z0 - 0.1))
     pts = xyz_n[box]
     if len(pts) == 0:
         return np.nan, np.nan
@@ -607,15 +611,22 @@ def _stem_height(xyz_n, bx, by, z0, z_chain_top, p, dtm=None, info=None):
     z_tr = hist_c[-1][0]  # topo do trecho rastreado
     c_top = hist_c[-1][1]
     # copa: pontos acima do rastreio, perto do eixo prolongado
-    up = pts[pts[:, 2] > z_tr]
+    up = pts[(pts[:, 2] > z_tr) & (pts[:, 2] <= z_tr + p.height_crown_max)]
     if len(up):
         axc = c_top + slope * (up[:, 2] - z_tr)[:, None]
         perto = np.hypot(up[:, 0] - axc[:, 0], up[:, 1] - axc[:, 1]) <= p.height_radius
         up = up[perto]
+        # continuidade vertical a partir do ultimo degrau: corta no primeiro vao maior que height_gap
+        zs = np.sort(up[:, 2])
+        ok = np.diff(np.concatenate([[z_tr], zs])) <= p.height_gap
+        if len(zs) and not ok.all():
+            up = up[up[:, 2] < zs[int(np.argmin(ok))]]
         if len(up) >= p.height_min_points:
             zc = float(np.percentile(up[:, 2], p.height_pct))
             if zc > top_z:
                 info["estimated"] = True
+                if zc - top_z > 2.0:
+                    info["review"] = True
                 k = int(np.argmax(up[:, 2]))
                 return zc + desloc(up[k, 0], up[k, 1]), h_occ
     return float(top_z) + desloc(c_top[0], c_top[1]), h_occ

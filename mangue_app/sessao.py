@@ -548,6 +548,8 @@ class Sessao:
             s["origem"] = "auto+remedido"
         drop = {"REVIEW", "NO_SLICE_AT_DBH", "DBH_EXTRAPOLATED", "HIGH_DBH_HEIGHT", "ROOT_ADJUSTED"}
         s["flags"] = ";".join(f for f in s["flags"].split(";") if f and f not in drop)
+        if {"GROUND_UNMEASURED", "LOW_DENSITY"} & set(s["flags"].split(";")):
+            s["flags"] += ";REVIEW"
         s["quality"] = max(s["quality"], 0.6)
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="remedir", id=sid, h=h, dbh_antes=round(old, 2), dbh_depois=round(200 * r, 2)))
         return dict(dbh=200 * r, rmse_cm=100 * rmse, arc=arc)
@@ -583,6 +585,8 @@ class Sessao:
             s["origem"] = "auto+remedido"
         drop = {"REVIEW", "NO_SLICE_AT_DBH", "DBH_EXTRAPOLATED", "HIGH_DBH_HEIGHT", "ROOT_ADJUSTED"}
         s["flags"] = ";".join(dict.fromkeys([f for f in s["flags"].split(";") if f and f not in drop] + ["TILT_CORRECTED"] + (["LOW_ARC"] if fallback else [])))
+        if {"GROUND_UNMEASURED", "LOW_DENSITY"} & set(s["flags"].split(";")):
+            s["flags"] += ";REVIEW"
         s["quality"] = max(s["quality"], 0.6)
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="remedir", id=sid, h=h, dbh_antes=round(old, 2), dbh_depois=round(200 * rp, 2)))
         return dict(dbh=200 * rp, rmse_cm=float(s.get("circle_rmse_cm") or float("nan")), arc=arc)
@@ -598,12 +602,18 @@ class Sessao:
             return None
         else:
             cx, cy, r, rmse, arc, n = fit
-        height, hocc = _stem_height(P, [cx], [cy], h, h, self.p, dtm=self.dtm)
+        info = {}
+        height, hocc = _stem_height(P, [cx], [cy], h, h, self.p, dtm=self.dtm, info=info)
+        flags_m = ["MANUAL"]
+        if info.get("estimated"):
+            flags_m.append("HEIGHT_ESTIMATED")
+        if getattr(self, "chao", None) is not None and not self.chao(cx, cy):
+            flags_m += ["GROUND_UNMEASURED", "REVIEW"]
         self._empilhar()
         sid = len(self.stems) + 1
         s = dict(plot="", x=cx, y=cy, dbh_cm=200 * r, dbh_height_m=float(h), root_zone_top_m=float("nan"), height_m=float(height), height_occ_m=float(hocc),
                  basal_area_m2=math.pi * r ** 2, quality=0.7 if dbh_manual is None else 0.5, n_slices=1, n_slices_dbh=1, z_min=h, z_max=h, lean_deg=0.0,
-                 circle_rmse_cm=100 * rmse if rmse == rmse else float("nan"), arc_deg=arc, radius_cv=float("nan"), flags="MANUAL", stem_id=sid,
+                 circle_rmse_cm=100 * rmse if rmse == rmse else float("nan"), arc_deg=arc, radius_cv=float("nan"), flags=";".join(flags_m), stem_id=sid,
                  _bx=[cx], _by=[cy], _r=r, sp="?", cond="?", deleted=False, origem="manual",
                  arvore_id=self._novo_arvore_id())
         self.stems.append(s)

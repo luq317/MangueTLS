@@ -43,7 +43,8 @@ class Params:
     link_dist: float = 0.15         # m. Deslocamento horizontal maximo entre fatias
     max_gap_slices: int = 2         # fatias consecutivas sem circulo toleradas
     min_chain_slices: int = 6       # fatias minimas por fuste
-    max_lean_deg: float = 40.0      # inclinacao maxima do eixo
+    max_lean_deg: float = 60.0      # inclinacao maxima do eixo
+    tilt_min_deg: float = 10.0      # graus. A partir daqui o DAP e medido perpendicular ao eixo (abaixo: horizontal, como antes)
     root_attach_margin: float = 0.12  # m. Margem para considerar que uma cadeia encosta no tronco
     root_radius_ratio: float = 1.5  # o tronco precisa ter raio >= esta razao x o da cadeia candidata a raiz
     root_extrapolate: float = 1.5   # m. Quanto o eixo da cadeia candidata a raiz e prolongado para cima
@@ -54,7 +55,7 @@ class Params:
     adaptive_dbh: bool = True       # True: mede acima da raiz mais alta quando ela passa de dbh_height
     stable_window: int = 4          # fatias do topo usadas como referencia de raio estavel
     root_ratio: float = 1.25        # raio > root_ratio x raio de referencia indica zona de raiz
-    root_margin: float = 0.10       # m. Folga acima da zona de raiz
+    root_margin: float = 0.30       # m. Folga acima da zona de raiz
     root_min_slices: int = 2        # fatias consecutivas, a partir da base, com raio alargado para valer como raiz
     root_flag_tol: float = 0.05     # m. So marca ROOT_ADJUSTED se a medicao subiu mais que isso acima de dbh_height
     max_dbh_height: float = 2.5     # m. Acima disso a medicao e marcada HIGH_DBH_HEIGHT

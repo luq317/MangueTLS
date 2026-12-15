@@ -149,11 +149,18 @@ def build_chains(xyz_n, p, seed=0):
             for i, ch in enumerate(active):
                 px, py = _predict(ch, h)
                 allow = p.link_dist + 0.05 * ch["miss"]
+                # cadeia de 1 ponto ainda nao tem direcao: um tronco inclinado desloca o circulo ate
+                # slice_step*tan(max_lean_deg) entre fatias. Esses elos longos so valem se nao houver elo curto.
+                allow_long = (p.slice_step * (1 + ch["miss"]) * math.tan(math.radians(p.max_lean_deg)) + 0.05
+                              if len(ch["z"]) == 1 else allow)
                 for j, cd in enumerate(cands):
                     dist = math.hypot(cd["x"] - px, cd["y"] - py)
                     rl = ch["r"][-1]
-                    if dist <= allow and abs(cd["r"] - rl) <= max(0.04, 0.6 * rl):
-                        cost[i, j] = dist
+                    if abs(cd["r"] - rl) <= max(0.04, 0.6 * rl):
+                        if dist <= allow:
+                            cost[i, j] = dist
+                        elif dist <= allow_long:
+                            cost[i, j] = 1.0 + dist
             ri, ci = linear_sum_assignment(cost)
             used_c = set()
             matched = set()
@@ -310,39 +317,103 @@ def _dbh_from_window(z, r, arc, rm, lo, hi, p):
     return use, flags
 
 
+def fit_dbh_perpendicular(xyz_n, base_xy, axis, s_lo, s_hi, r_guess, p):
+    """Circulo no plano perpendicular ao eixo do tronco. Pontos a menos de max(3 r_guess, 0,10) m do eixo, com
+    coordenada ao longo do eixo (a partir da base no chao, z = 0) em [s_lo, s_hi], projetados no plano
+    perpendicular. Retorna (raio em m ou None, arco em graus)."""
+    axis = np.asarray(axis, float)
+    axis = axis / np.linalg.norm(axis)
+    base = np.array([base_xy[0], base_xy[1], 0.0])
+    rel = xyz_n - base
+    s = rel @ axis
+    sel = (s >= s_lo) & (s <= s_hi)
+    rel, s = rel[sel], s[sel]
+    perp = rel - s[:, None] * axis
+    sel = np.linalg.norm(perp, axis=1) < max(3.0 * r_guess, 0.10)
+    perp = perp[sel]
+    if len(perp) < p.min_inliers:
+        return None, 0.0
+    a = np.cross(axis, [0.0, 0.0, 1.0])
+    if np.linalg.norm(a) < 1e-9:
+        a = np.array([1.0, 0.0, 0.0])
+    a /= np.linalg.norm(a)
+    b = np.cross(axis, a)
+    xy = np.column_stack([perp @ a, perp @ b])
+
+    def arco(cx, cy, r):
+        d = np.hypot(xy[:, 0] - cx, xy[:, 1] - cy)
+        inl = np.abs(d - r) < p.ransac_tolerance
+        if not inl.any():
+            return 0.0
+        ang = np.degrees(np.arctan2(xy[inl, 1] - cy, xy[inl, 0] - cx)) % 360
+        return 10.0 * len(np.unique((ang // 10).astype(int)))
+
+    circ = ransac_circle(xy, p, np.random.default_rng(0))
+    if circ is not None:
+        return float(circ["r"]), float(circ["arc"])
+    try:
+        cx, cy, r = _refine(xy, 0.0, 0.0, r_guess)
+    except Exception:
+        return None, 0.0
+    if not (p.r_min <= r <= p.r_max):
+        return None, 0.0
+    return float(r), arco(cx, cy, r)
+
+
 def measure_stem(ch, xyz_n, p):
     """DAP (cm), altura de medicao, altura, qualidade e flags de um fuste."""
     z = np.array(ch["z"]); r = np.array(ch["r"]); rm = np.array(ch["rmse"]); arc = np.array(ch["arc"])
     flags = []
+    bx, by = _axis(ch)
+    ax3 = np.array([bx[0], by[0], 1.0]); ax3 /= np.linalg.norm(ax3)
+    lean = float(ch["lean_deg"])
+    tilted = lean >= p.tilt_min_deg
+    cl = math.cos(math.radians(lean)) if tilted else 1.0
     h_meas = p.dbh_height
     z_root = np.nan
     if p.adaptive_dbh:
         z_root = _root_zone_top(z, r, p)
         if np.isfinite(z_root):
-            h_meas = max(p.dbh_height, z_root + p.root_margin)
+            h_meas = max(p.dbh_height, z_root / cl + p.root_margin)
     adjusted = h_meas > p.dbh_height + p.root_flag_tol
+    hv = h_meas * cl  # altura vertical correspondente (h_meas e a distancia ao longo do eixo quando inclinado)
     if adjusted:
         flags.append("ROOT_ADJUSTED")
-        use, f2 = _dbh_from_window(z, r, arc, rm, h_meas, h_meas + p.dbh_window, p)
+        use, f2 = _dbh_from_window(z, r, arc, rm, hv, hv + p.dbh_window * cl, p)
     else:
-        use, f2 = _dbh_from_window(z, r, arc, rm, h_meas - p.dbh_halfwindow, h_meas + p.dbh_halfwindow, p)
+        use, f2 = _dbh_from_window(z, r, arc, rm, hv - p.dbh_halfwindow * cl, hv + p.dbh_halfwindow * cl, p)
     if h_meas > p.max_dbh_height:
         flags.append("HIGH_DBH_HEIGHT")
     if use is None:
         # sem fatia perto da altura de medicao: usa a mais proxima, mas so sem ser silencioso
-        k = int(np.argmin(np.abs(z - h_meas)))
+        k = int(np.argmin(np.abs(z - hv)))
         use = np.zeros(len(z), bool); use[k] = True
         f2 = []
         flags.append("NO_SLICE_AT_DBH")
-        if abs(z[k] - h_meas) > p.max_dbh_offset:
+        if abs(z[k] - hv) > p.max_dbh_offset:
             flags.append("DBH_EXTRAPOLATED")
     flags += f2
     sel = use
     r_sel = r[sel]
     dbh_cm = 200.0 * float(np.median(r_sel))
     cv = float(np.std(r_sel) / np.mean(r_sel)) if len(r_sel) > 1 else np.nan
-    bx, by = _axis(ch)
-    zm = float(np.clip(h_meas, z.min(), z.max()))
+    if tilted:
+        # DAP perpendicular ao eixo (a fatia horizontal de um tronco inclinado e uma elipse)
+        if adjusted:
+            s_lo, s_hi = h_meas, h_meas + p.dbh_window
+        else:
+            s_lo, s_hi = h_meas - p.dbh_halfwindow, h_meas + p.dbh_halfwindow
+        rp, arc_p = fit_dbh_perpendicular(xyz_n, (bx[1], by[1]), ax3, s_lo, s_hi,
+                                          float(np.median(r_sel)) * cl, p)
+        if rp is not None:
+            dbh_cm = 200.0 * rp
+            flags.append("TILT_CORRECTED")
+            if arc_p < 180 and "LOW_ARC" not in flags:
+                flags.append("LOW_ARC")
+        else:
+            dbh_cm *= cl
+            flags += ["TILT_CORRECTED", "LOW_ARC"]
+    zm = float(np.clip(hv, z.min(), z.max()))
     x, y = float(np.polyval(bx, zm)), float(np.polyval(by, zm))
     height, height_occ = _stem_height(xyz_n, bx, by, zm, z.max(), p)
     q_n = min(1.0, len(z) / 8.0)
@@ -367,7 +438,8 @@ def measure_stem(ch, xyz_n, p):
         "height_m": height, "height_occ_m": height_occ, "basal_area_m2": math.pi * (dbh_cm / 200.0) ** 2,
         "quality": float(q), "n_slices": int(len(z)), "n_slices_dbh": int(sel.sum()),
         "z_min": float(z.min()), "z_max": float(z.max()),
-        "lean_deg": float(ch["lean_deg"]), "circle_rmse_cm": 100.0 * float(np.mean(rm[sel])),
+        "lean_deg": lean, "lean_az_deg": math.degrees(math.atan2(by[0], bx[0])) % 360.0,
+        "axis_dx": float(ax3[0]), "axis_dy": float(ax3[1]), "axis_dz": float(ax3[2]), "circle_rmse_cm": 100.0 * float(np.mean(rm[sel])),
         "arc_deg": float(np.mean(arc[sel])), "radius_cv": cv, "flags": ";".join(dict.fromkeys(flags)),
         "_bx": bx, "_by": by, "_r": float(np.median(r_sel)),
     }

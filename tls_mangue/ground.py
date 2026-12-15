@@ -78,8 +78,22 @@ def build_dtm(xyz, p):
         "dtm_cells_regional_removed": n_regional,
         "dtm_gap_fraction": float(1 - valid.sum() / (nx * ny)),
         "dtm_z_min": float(Zf.min()), "dtm_z_max": float(Zf.max()),
+        "medidas": valid,  # mascara bool da grade (celulas com solo medido); use chao_medido()
     }
     return dtm, report, (cx, cy, Zf)
+
+
+def chao_medido(report, grade, x, y, raio):
+    """True se ha alguma celula de solo medido com centro a ate `raio` m de (x, y)."""
+    cx, cy, _ = grade
+    med = report["medidas"]
+    i0, i1 = np.searchsorted(cx, [x - raio - 1e-9, x + raio + 1e-9])
+    j0, j1 = np.searchsorted(cy, [y - raio - 1e-9, y + raio + 1e-9])
+    if i1 <= i0 or j1 <= j0:
+        return False
+    gx, gy = np.meshgrid(cx[i0:i1], cy[j0:j1], indexing="ij")
+    perto = np.hypot(gx - x, gy - y) <= raio
+    return bool(np.any(med[i0:i1, j0:j1] & perto))
 
 
 def normalize_height(xyz, dtm, p):

@@ -24,7 +24,7 @@ import pandas as pd
 
 from . import __version__
 from .config import Params
-from .ground import build_dtm, normalize_height
+from .ground import build_dtm, chao_medido, normalize_height
 from .io_clouds import read_cloud, write_labeled_las
 from .arvores import agrupar_fustes, tabela_arvores
 from .plot_metrics import aggregate, hull_area, inside, polygon_area
@@ -47,13 +47,15 @@ def run(input_path, out_dir, plot_id="plot", plot_area=None, polygon=None, param
     xyz, rep_pre = preprocess(xyz, p)
     log(f"      {rep_pre}")
     log("[3/7] Solo e normalizacao de altura")
-    dtm, rep_g, _ = build_dtm(xyz, p)
+    dtm, rep_full, grade = build_dtm(xyz, p)
+    chao = lambda x, y: chao_medido(rep_full, grade, x, y, p.ground_base_radius)
+    rep_g = {k: v for k, v in rep_full.items() if k != "medidas"}  # a mascara nao vai para log nem run.json
     zn, keep = normalize_height(xyz, dtm, p)
     xyz, zn = xyz[keep], zn[keep]
     xyz_n = np.column_stack([xyz[:, 0], xyz[:, 1], zn])
     log(f"      {rep_g}")
     log("[4/7] Fustes em varias fatias")
-    stems, rep_s = detect_stems(xyz_n, p, seed)
+    stems, rep_s = detect_stems(xyz_n, p, seed, dtm=dtm, chao=chao)
     log(f"      {rep_s}")
 
     poly = None

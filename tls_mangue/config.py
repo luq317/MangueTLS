@@ -17,8 +17,9 @@ class Params:
     ground_percentile: float = 5.0  # percentil baixo de z por celula (evita pneumatoforos e raizes)
     ground_min_points: int = 5      # pontos minimos por celula para a celula contar
     ground_spike_tol: float = 0.25  # m. Celulas que desviam da mediana local alem disso viram lacuna
-    ground_regional_tol: float = 0.0  # m. Filtro regional do solo (0 = desligado; o viewer usa 0,6)
+    ground_regional_tol: float = 0.6  # m. Filtro regional do solo (0 = desligado)
     ground_regional_cells: int = 9    # janela (celulas) da mediana regional
+    ground_base_radius: float = 0.5  # m. Raio em torno da base da arvore onde precisa haver solo medido (senao GROUND_UNMEASURED)
     ground_smooth_cells: int = 3    # suavizacao (em celulas) aplicada so as celulas preenchidas
     below_ground_cut: float = -0.30 # m. Pontos abaixo disso (reflexo na agua) sao descartados
 
@@ -75,7 +76,7 @@ class Params:
     # ---- 6. Altura total ----
     height_radius: float = 0.60     # m. Raio horizontal em torno do eixo para procurar o topo
     height_bin: float = 0.10        # m
-    height_gap: float = 0.75        # m. Lacuna vertical maxima tolerada ao subir pelo fuste
+    height_gap: float = 1.5         # m. Lacuna vertical maxima tolerada ao subir pelo fuste
     height_min_points: int = 3      # pontos minimos por bin (altura antiga, por ocupacao)
     track_step: float = 0.25        # m. Degrau do rastreamento do fuste para cima
     track_radius: float = 0.30      # m. Raio em torno do eixo previsto para aceitar pontos do degrau

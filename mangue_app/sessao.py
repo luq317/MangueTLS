@@ -12,7 +12,7 @@ from tls_mangue.config import Params
 from tls_mangue.arvores import agrupar_fustes, tabela_arvores
 from tls_mangue.io_clouds import read_cloud, thin_voxel
 from tls_mangue.preprocess import preprocess
-from tls_mangue.ground import build_dtm, normalize_height
+from tls_mangue.ground import build_dtm, chao_medido, normalize_height
 from tls_mangue.stems import detect_stems, _stem_height, fit_dbh_perpendicular
 
 log = logging.getLogger("mangue_app")
@@ -158,7 +158,7 @@ ORDENAVEIS = ("stem_id", "sp", "cond", "dbh_cm", "height_m", "quality", "arc_deg
 class Sessao:
     def __init__(self):
         # padroes de teste em manguezal: nuvem a 2 cm, cadeia minima de 5 fatias, arco minimo 90 graus (mesmos dos testes em F2, H2, I2 e F3)
-        self.p = Params(voxel_size=0.02, min_chain_slices=5, min_arc_deg=90.0, ground_regional_tol=0.6)
+        self.p = Params(voxel_size=0.02, min_chain_slices=5, min_arc_deg=90.0)
         self.path = None
         self.origin = np.zeros(3)
         self.raw = None          # (N,3) local (origem subtraida)
@@ -428,7 +428,8 @@ class Sessao:
                              "Confira o recorte e o voxel.", 422)
         progress(0.4, "Calculando o modelo digital do terreno (MDT)")
         try:
-            dtm, rep_g, _ = build_dtm(xyz, p)
+            dtm, rep_full, grade = build_dtm(xyz, p)
+            rep_g = {k: v for k, v in rep_full.items() if k != "medidas"}  # a mascara nao vai para o JSON da tela
         except (RuntimeError, ValueError) as e:
             raise ErroSessao("Nao foi possivel estimar o solo neste recorte: quase nao ha pontos do chao (a nuvem nao alcancou o chao ou o recorte esta fora da parcela). "
                              "Mova ou aumente o recorte, ou confira o voxel. Detalhe: " + str(e), 422)
@@ -438,6 +439,7 @@ class Sessao:
         self.xyz_ground = xyz
         self.xyz_n = np.column_stack([xyz[:, 0], xyz[:, 1], zn])
         self.dtm = dtm
+        self.chao = lambda x, y: chao_medido(rep_full, grade, x, y, p.ground_base_radius)
         self.lacuna_solo = self._lacuna_solo()
         self.report = dict(pre=rep_pre, ground=rep_g)
         self.solo_pendente = False
@@ -503,7 +505,7 @@ class Sessao:
         self._empilhar()
         m = self.mask(self.xyz_n, margin=self.p.edge_buffer)
         try:
-            stems, rep = detect_stems(self.xyz_n[m], self.p)
+            stems, rep = detect_stems(self.xyz_n[m], self.p, dtm=self.dtm, chao=getattr(self, "chao", None))
         except (RuntimeError, ValueError):
             self._desfazer.pop()  # nada mudou
             raise ErroSessao(MSG_ZERO_FUSTES, 422)
@@ -596,7 +598,7 @@ class Sessao:
             return None
         else:
             cx, cy, r, rmse, arc, n = fit
-        height, hocc = _stem_height(P, [cx], [cy], h, h, self.p)
+        height, hocc = _stem_height(P, [cx], [cy], h, h, self.p, dtm=self.dtm)
         self._empilhar()
         sid = len(self.stems) + 1
         s = dict(plot="", x=cx, y=cy, dbh_cm=200 * r, dbh_height_m=float(h), root_zone_top_m=float("nan"), height_m=float(height), height_occ_m=float(hocc),

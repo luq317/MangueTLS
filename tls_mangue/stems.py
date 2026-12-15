@@ -434,7 +434,7 @@ def fit_dbh_perpendicular(xyz_n, base_xy, axis, s_lo, s_hi, r_guess, p):
     return float(r), arco(cx, cy, r)
 
 
-def measure_stem(ch, xyz_n, p):
+def measure_stem(ch, xyz_n, p, dtm=None, chao=None):
     """DAP (cm), altura de medicao, altura, qualidade e flags de um fuste."""
     z = np.array(ch["z"]); r = np.array(ch["r"]); rm = np.array(ch["rmse"]); arc = np.array(ch["arc"])
     flags = []
@@ -490,7 +490,16 @@ def measure_stem(ch, xyz_n, p):
     # x,y: eixo na altura vertical h_meas (como antes; usar h_meas*cos(lean) move a posicao ate ~0,1 m e desfaz pareamentos)
     zm = float(np.clip(h_meas, z.min(), z.max()))
     x, y = float(np.polyval(bx, zm)), float(np.polyval(by, zm))
-    height, height_occ = _stem_height(xyz_n, bx, by, zm, z.max(), p)
+    info = {}
+    height, height_occ = _stem_height(xyz_n, bx, by, zm, z.max(), p, dtm=dtm, info=info)
+    if info.get("estimated"):
+        flags.append("HEIGHT_ESTIMATED")
+    ground_unmeasured = False
+    if chao is not None:
+        bxy = (float(np.polyval(bx, 0.0)), float(np.polyval(by, 0.0)))
+        ground_unmeasured = not chao(*bxy)
+        if ground_unmeasured:
+            flags.append("GROUND_UNMEASURED")
     q_n = min(1.0, len(z) / 8.0)
     q_fit = max(0.0, 1.0 - float(np.mean(rm[sel])) / p.max_circle_rmse)
     q_arc = min(1.0, float(np.mean(arc[sel])) / 360.0 / 0.6)
@@ -507,7 +516,7 @@ def measure_stem(ch, xyz_n, p):
     if ch.get("frac_sparse", 0.0) > 0.5:
         flags.append("LOW_DENSITY")
     fl = set(flags)
-    if (q < p.min_quality or "LOW_DENSITY" in fl or "DBH_EXTRAPOLATED" in fl or "HIGH_DBH_HEIGHT" in fl
+    if (q < p.min_quality or "LOW_DENSITY" in fl or ground_unmeasured or "DBH_EXTRAPOLATED" in fl or "HIGH_DBH_HEIGHT" in fl
             or ("FEW_SLICES" in fl and "LOW_ARC" in fl)):
         flags.append("REVIEW")
     return {
@@ -522,11 +531,21 @@ def measure_stem(ch, xyz_n, p):
     }
 
 
-def _stem_height(xyz_n, bx, by, z0, z_chain_top, p):
+def _stem_height(xyz_n, bx, by, z0, z_chain_top, p, dtm=None, info=None):
     """Altura da arvore. Retorna (altura_por_rastreamento, altura_por_ocupacao_antiga).
     Rastreamento: sobe em degraus de track_step, recentrando o eixo na mediana dos pontos do degrau
     (segue fustes tortos e inclinados em vez de extrapolar a reta ajustada em 0,5 a 4 m). Para quando ha lacuna
-    maior que height_gap. A altura e o percentil height_pct dos pontos do ultimo trecho ocupado."""
+    maior que height_gap. A altura e o percentil height_pct dos pontos do ultimo trecho ocupado.
+    Com `dtm`, a altura e medida a partir do solo na base do eixo (x,y em z=0): topo - dtm(base), e nao ponto a ponto.
+    Se o rastreio para e ha pontos acima dele a menos de height_radius do eixo prolongado (copa), a altura vira o
+    percentil height_pct desses pontos e `info["estimated"]` = True."""
+    info = info if info is not None else {}
+    bxy = (float(np.polyval(bx, 0.0)), float(np.polyval(by, 0.0)))
+
+    def desloc(xt, yt):  # normalizado -> acima do solo da base
+        if dtm is None:
+            return 0.0
+        return float(dtm(np.array([xt]), np.array([yt]))[0] - dtm(np.array([bxy[0]]), np.array([bxy[1]]))[0])
     cx = float(np.polyval(bx, z0)); cy = float(np.polyval(by, z0))
     box = (np.abs(xyz_n[:, 0] - cx) < p.track_box) & (np.abs(xyz_n[:, 1] - cy) < p.track_box) & (xyz_n[:, 2] >= z0 - 0.1)
     pts = xyz_n[box]
@@ -549,6 +568,8 @@ def _stem_height(xyz_n, bx, by, z0, z_chain_top, p):
                 if gap > gb:
                     break
         h_occ = float(z0 + (top + 1) * p.height_bin) if top >= 0 else np.nan
+        if np.isfinite(h_occ):
+            h_occ += desloc(float(np.polyval(bx, h_occ)), float(np.polyval(by, h_occ)))
     # --- rastreamento
     step = p.track_step
     zl = z0; c = np.array([cx, cy]); slope = np.array([bx[0], by[0]])
@@ -581,15 +602,31 @@ def _stem_height(xyz_n, bx, by, z0, z_chain_top, p):
             c = pred; gap += step
             if gap > p.height_gap:
                 break
-    return (float(top_z) if np.isfinite(top_z) else np.nan), h_occ
+    if not np.isfinite(top_z):
+        return np.nan, h_occ
+    z_tr = hist_c[-1][0]  # topo do trecho rastreado
+    c_top = hist_c[-1][1]
+    # copa: pontos acima do rastreio, perto do eixo prolongado
+    up = pts[pts[:, 2] > z_tr]
+    if len(up):
+        axc = c_top + slope * (up[:, 2] - z_tr)[:, None]
+        perto = np.hypot(up[:, 0] - axc[:, 0], up[:, 1] - axc[:, 1]) <= p.height_radius
+        up = up[perto]
+        if len(up) >= p.height_min_points:
+            zc = float(np.percentile(up[:, 2], p.height_pct))
+            if zc > top_z:
+                info["estimated"] = True
+                k = int(np.argmax(up[:, 2]))
+                return zc + desloc(up[k, 0], up[k, 1]), h_occ
+    return float(top_z) + desloc(c_top[0], c_top[1]), h_occ
 
 
-def detect_stems(xyz_n, p, seed=0):
+def detect_stems(xyz_n, p, seed=0, dtm=None, chao=None):
     """Pipeline completo de fustes. xyz_n: (N,3) com z = altura acima do solo."""
     chains = build_chains(xyz_n, p, seed)
     n_raw = len(chains)
     chains = filter_chains(chains, p)
-    stems = [measure_stem(c, xyz_n, p) for c in chains]
+    stems = [measure_stem(c, xyz_n, p, dtm=dtm, chao=chao) for c in chains]
     stems.sort(key=lambda s: (s["x"], s["y"]))
     for i, s in enumerate(stems, 1):
         s["stem_id"] = i

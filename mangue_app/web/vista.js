@@ -420,12 +420,16 @@ export function criaVista(container, opc = {}) {
 
   // ---------------------------------------------------------------- carga da nuvem
   let amostraCab = null, amostraSoRecorte = false;
-  let sinalAmostra = null, sinalRegiao = null, temporizador = null;
+  let sinalAmostra = null, sinalRegiao = null, temporizador = null, geracaoRegiao = 0;
   const modosServidor = ["altura", "altura_norm", "arvore", "classe", "rgb", "intensidade"];
 
   cena.carregaAmostra = async function (n = 3000000, reenquadra = true, { soRecorte = false } = {}) {
     if (sinalAmostra) sinalAmostra.abort();
     sinalAmostra = new AbortController();
+    // Uma região pedida antes desta amostra nunca pode chegar depois dela: cancela o temporizador e o pedido em andamento.
+    clearTimeout(temporizador);
+    geracaoRegiao++;
+    if (sinalRegiao) sinalRegiao.abort();
     cena.removeCamada("regiao");
     amostraSoRecorte = soRecorte;
     estado.soRecorte = soRecorte;
@@ -475,8 +479,10 @@ export function criaVista(container, opc = {}) {
     const rect = [cx - meia, cy - meia, cx + meia, cy + meia];
     if (sinalRegiao) sinalRegiao.abort();
     sinalRegiao = new AbortController();
+    const geracao = ++geracaoRegiao;
     try {
-      const r = await api.regiao(...rect, 2000000, estado.modo, sinalRegiao.signal);
+      const r = await api.regiao(...rect, 2000000, estado.modo, sinalRegiao.signal, amostraSoRecorte);
+      if (geracao !== geracaoRegiao) return; // uma amostra nova (ou outro pedido) chegou enquanto esta vinha
       cena.adicionaCamada("regiao", r);
       const u = camadas.get("amostra").points.material.uniforms;
       u.uRect.value.set(...rect);

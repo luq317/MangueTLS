@@ -149,7 +149,7 @@ if (cena) {
 // Quando um passo carrega a nuvem, o painel avisa por este evento.
 cena && (cena.aoCarregar = (cab) => {
   el("vazio").style.display = "none";
-  el("vista-info").textContent = `${cab.n.toLocaleString("pt-BR")} pontos na tela (nuvem: ${cab.total.toLocaleString("pt-BR")})`;
+  el("vista-info").textContent = `${cab.n.toLocaleString("pt-BR")} pontos na tela (${cab.so_recorte ? "recorte" : "nuvem"}: ${cab.total.toLocaleString("pt-BR")})`;
 });
 window.addEventListener("mangue:projeto", (e) => {
   estado.projeto = e.detail;

@@ -400,3 +400,18 @@ def test_arquivos_da_tela_revalidam_sempre():
         assert r.status_code == 200
         assert r.headers["cache-control"] == "no-cache"
     assert "cache-control" not in cli.get("/api/inicio").headers
+
+
+def test_regiao_so_recorte_nao_vaza_pontos_de_fora(nuvem, tmp_path):
+    """Com recorte=1 a regiao e o retangulo visivel E (AND) o recorte: nenhum ponto fora da faixa, mesmo numa regiao enorme."""
+    cli = TestClient(criar_app(tmp_path / "projetos"))
+    abre(cli, nuvem, tmp_path / "proj")
+    j = cli.post("/api/recorte", json=dict(cx=5.0, cy=5.0, w=4.0, h=4.0, ang=0.0))
+    assert j.status_code == 200, j.text
+    grande = dict(x0=-500, y0=-500, x1=500, y1=500, n=100000)
+    cab_s, xyz_s, _ = le_binario(cli.get("/api/nuvem/regiao", params=grande).content)
+    cab_r, xyz_r, _ = le_binario(cli.get("/api/nuvem/regiao", params=dict(grande, recorte=1)).content)
+    assert cab_r["n"] > 0
+    assert cab_r["total"] < cab_s["total"] and cab_r.get("so_recorte") is True
+    assert xyz_r[:, 0].min() >= 3.0 - 1e-3 and xyz_r[:, 0].max() <= 7.0 + 1e-3
+    assert xyz_r[:, 1].min() >= 3.0 - 1e-3 and xyz_r[:, 1].max() <= 7.0 + 1e-3

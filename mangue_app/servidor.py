@@ -434,19 +434,24 @@ def criar_app(projetos=None, nuvem_inicial=None):
         return _empacota(s, xyz, _valores(s, xyz, modo, zlim, idx), modo, len(s.raw), n)
 
     @app.get("/api/nuvem/regiao")
-    def nuvem_regiao(x0: float, y0: float, x1: float, y1: float, n: int = LIMITE_AMOSTRA, modo: str = "altura"):
+    def nuvem_regiao(x0: float, y0: float, x1: float, y1: float, n: int = LIMITE_AMOSTRA, modo: str = "altura", recorte: int = 0):
         s = sessao()
         if modo not in MODOS:
             raise ErroApi(400, f"Modo nao disponivel para regiao: {modo}.")
         n = max(1, min(int(n), LIMITE_AMOSTRA))
         xa, xb, ya, yb = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
         m = (s.raw[:, 0] >= xa) & (s.raw[:, 0] <= xb) & (s.raw[:, 1] >= ya) & (s.raw[:, 1] <= yb)
+        if recorte:  # tela mostrando so o recorte: o detalhe tambem so traz pontos de dentro dele (retangulo visivel E recorte)
+            cand = np.flatnonzero(m)
+            m = np.zeros(len(s.raw), bool)
+            m[cand[s.mask(s.raw[cand])]] = True
         idx = np.flatnonzero(m)
         total = len(idx)
         if total > n:
             idx = idx[_escolhe(total, n)]
         xyz = s.raw[idx]
-        return _empacota(s, xyz, _valores(s, xyz, modo, (float(s.raw[:, 2].min()), float(s.raw[:, 2].max())), idx), modo, total, n)
+        return _empacota(s, xyz, _valores(s, xyz, modo, (float(s.raw[:, 2].min()), float(s.raw[:, 2].max())), idx), modo, total, n,
+                         so_recorte=bool(recorte))
 
     # ---- recorte
     @app.post("/api/registro", status_code=204)

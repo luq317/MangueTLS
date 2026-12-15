@@ -102,6 +102,6 @@ export const api = {
   },
   amostra: (n, modo, sinal, soRecorte = false) =>
     api.binario(`/api/nuvem/amostra?n=${n}&modo=${modo}${soRecorte ? "&recorte=1" : ""}`, sinal),
-  regiao: (x0, y0, x1, y1, n, modo, sinal) =>
-    api.binario(`/api/nuvem/regiao?x0=${x0}&y0=${y0}&x1=${x1}&y1=${y1}&n=${n}&modo=${modo}`, sinal),
+  regiao: (x0, y0, x1, y1, n, modo, sinal, soRecorte = false) =>
+    api.binario(`/api/nuvem/regiao?x0=${x0}&y0=${y0}&x1=${x1}&y1=${y1}&n=${n}&modo=${modo}${soRecorte ? "&recorte=1" : ""}`, sinal),
 };

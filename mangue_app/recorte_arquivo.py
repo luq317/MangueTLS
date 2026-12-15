@@ -17,6 +17,8 @@ from .sessao import ErroSessao
 
 log = logging.getLogger("mangue_app")
 
+MSG_DISCO = ("Não foi possível gravar o recorte: {erro}. Confira se há espaço no disco e se a pasta do projeto pode ser escrita "
+             "(e se o arquivo de saída não está aberto em outro programa).")
 AVISO_SOBREPOSTAS = "As camadas escolhidas se sobrepõem: o arquivo pode ter pontos repetidos."
 MSG_VAZIO = ("Nenhum ponto do arquivo original cai dentro do recorte. Confira se o recorte está sobre a nuvem "
              "e, em arquivos E57, se as camadas escolhidas na abertura cobrem a parcela.")
@@ -82,7 +84,8 @@ def _grava_las(origem, tmp, poligono, origem_local, bloco, progresso):
     return n
 
 
-def _grava_e57(origem, tmp, poligono, poligono_local, origem_local, scans, sel, bloco, progresso):
+def _grava_e57(origem, tmp, poligono, poligono_local, origem_local, scans, sel, bloco, progresso, gravou):
+    """gravou: dict com a contagem de pontos ja escritos em tmp (gravou["n"]); quem chama usa para saber se ainda da para recomecar."""
     import laspy
     com_cor = bool(sel) and all(e57_stream.tem_cor(scans[i]) for i in sel)
     h = _cabecalho_e57(poligono_local, origem_local, com_cor)
@@ -105,6 +108,7 @@ def _grava_e57(origem, tmp, poligono, poligono_local, origem_local, scans, sel, 
                         rec.red = c[:, 0]; rec.green = c[:, 1]; rec.blue = c[:, 2]
                     w.write_points(rec)
                     n += k
+                    gravou["n"] = n
                 if progresso is not None:
                     progresso(min(lidos / total, 1.0), "Salvando o recorte")
     return n
@@ -128,10 +132,24 @@ def _grava_pacote(origem, tmp, poligono, poligono_local, origem_local, progresso
     return len(pts)
 
 
+def _aviso_leitor_lento(scans, sel):
+    """O que o leitor lento (pacote e57) faz diferente do leitor em blocos: nao traz cor nem intensidade e le todas as camadas."""
+    partes = []
+    if scans is None or (sel and all(e57_stream.tem_cor(scans[i]) for i in sel)) or (sel and all(e57_stream.tem_intensidade(scans[i]) for i in sel)):
+        partes.append("sem cor nem intensidade")
+    if scans is None or len(scans) > len(sel or []):
+        partes.append("com todas as camadas do arquivo, não só as escolhidas")
+    if not partes:
+        return None
+    return "O leitor rápido não conseguiu ler este arquivo; o recorte foi salvo pelo leitor lento, " + " e ".join(partes) + "."
+
+
 def salvar_recorte_laz(origem_arquivo, destino, poligono_local, origem_local, camadas, progresso=None, bloco=5_000_000):
     """Grava em `destino` (LAS 1.4, point format 7 com cor, 6 sem) os pontos do arquivo original dentro do poligono.
     poligono_local: (k,2) relativo a `origem_local` (coordenadas do arquivo = local + origem). camadas: indices dos scans
-    do E57 lidos na abertura (None = todos). Devolve {"n", "caminho", "aviso"}; sem pontos dentro, levanta ErroSessao."""
+    do E57 lidos na abertura (None = a escolha automatica, a mesma de ler_nuvem). Devolve {"n", "caminho", "aviso"};
+    sem pontos dentro, levanta ErroSessao. Erro de gravacao (disco) e falta de memoria nao tentam outro leitor: so uma falha do
+    leitor em blocos ANTES de gravar qualquer ponto cai no leitor lento do pacote e57 (e o aviso diz o que ele perde)."""
     origem_arquivo, destino = Path(origem_arquivo), Path(destino)
     poligono_local = np.asarray(poligono_local, float)
     origem_local = np.asarray(origem_local, float)
@@ -143,20 +161,29 @@ def salvar_recorte_laz(origem_arquivo, destino, poligono_local, origem_local, ca
         if origem_arquivo.suffix.lower() in (".las", ".laz"):
             n = _grava_las(origem_arquivo, tmp, poligono, origem_local, bloco, progresso)
         else:
-            n = None
+            gravou = {"n": 0}
+            scans = sel = None
             try:
                 scans = e57_stream.listar_scans(str(origem_arquivo))
-                sel = list(camadas) if camadas is not None else [sc["i"] for sc in scans]
+                sel = e57_stream.escolher_scans(scans) if camadas is None else list(camadas)
                 if len(sel) > 1 and any(d is not None for d in dentro_de([scans[i] for i in sel])):
                     aviso = AVISO_SOBREPOSTAS
-                n = _grava_e57(origem_arquivo, tmp, poligono, poligono_local, origem_local, scans, sel, bloco, progresso)
-            except Exception as e:   # como ao abrir: o que o leitor em blocos nao entende, o pacote e57 le
+                n = _grava_e57(origem_arquivo, tmp, poligono, poligono_local, origem_local, scans, sel, bloco, progresso, gravou)
+            except (OSError, MemoryError):
+                raise  # disco ou memoria: o leitor lento so pioraria (e na memoria do servidor)
+            except Exception as e:   # como ao abrir: o que o leitor em blocos nao entende, o pacote e57 le, mas so se nada foi gravado
+                if gravou["n"]:
+                    log.exception("salvar recorte: falha depois de gravar %d pontos", gravou["n"])
+                    raise
                 log.warning("salvar recorte: leitor em blocos falhou (%s: %s); usando o pacote e57 (le o arquivo todo)", type(e).__name__, e)
-                aviso = None
+                aviso = _aviso_leitor_lento(scans, sel)
                 n = _grava_pacote(origem_arquivo, tmp, poligono, poligono_local, origem_local, progresso)
         if not n:
             raise ErroSessao(MSG_VAZIO, 422)
         os.replace(tmp, destino)
+    except OSError as e:
+        log.exception("salvar recorte: erro de gravacao em %s", destino)
+        raise ErroSessao(MSG_DISCO.format(erro=e.strerror or str(e)), 500)
     finally:
         if tmp.exists():
             tmp.unlink()

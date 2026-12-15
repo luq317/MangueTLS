@@ -138,6 +138,7 @@ def test_queda_para_pacote_e57(tmp_path, monkeypatch, caplog):
     assert r["n"] == int(Poligono(QUADRADO).contains_points(xyz[:, :2] - origem[:2]).sum())
     assert laspy.read(str(tmp_path / "s.laz")).header.point_format.id == 6
     assert any("formato exotico" in m for m in caplog.messages)
+    assert "sem cor" in r["aviso"] and "leitor lento" in r["aviso"]   # o leitor lento perde a cor (este arquivo tinha)
 
 
 def test_api_salvar_recorte(tmp_path):
@@ -154,3 +155,58 @@ def test_api_salvar_recorte(tmp_path):
     assert res["n"] > 0 and Path(res["caminho"]).is_file() and res["caminho"].endswith("_recorte.laz")
     assert Path(res["caminho"]).parent == tmp_path / "p" / "exportacao"
     assert laspy.read(res["caminho"]).header.point_count == res["n"]
+
+
+def test_camadas_none_vale_a_escolha_automatica(tmp_path):
+    """Projeto antigo (sem info): camadas=None e a escolha automatica, a mesma de ler_nuvem. A camada contida nao entra de novo."""
+    rng = np.random.default_rng(5)
+    a = rng.uniform(0, 6, (3000, 3)); b = rng.uniform(1, 5, (2000, 3))
+    f = str(tmp_path / "d.e57")
+    escreve_e57(f, [dict(nome="grande", xyz=a, limites=True), dict(nome="contida", xyz=b, limites=True)], extras=("cor",))
+    r = salvar_recorte_laz(Path(f), tmp_path / "s.laz", QUADRADO, np.zeros(3), None)
+    so_a = int(Poligono(QUADRADO).contains_points(a[:, :2]).sum())
+    assert r["n"] == so_a and r["aviso"] is None
+
+
+def test_erro_de_gravacao_nao_cai_no_leitor_lento(tmp_path, monkeypatch):
+    f, _, _ = _e57(tmp_path)
+
+    def disco_cheio(self, *a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr("laspy.LasWriter.write_points", disco_cheio)
+    monkeypatch.setattr("mangue_app.recorte_arquivo._grava_pacote", lambda *a, **k: pytest.fail("nao deve cair no leitor de memoria cheia"))
+    with pytest.raises(ErroSessao, match="espaço no disco"):
+        salvar_recorte_laz(Path(f), tmp_path / "s.laz", QUADRADO, np.array([500000.0, 7400000.0, 0.0]), None)
+    assert list(tmp_path.glob("s.laz*")) == []
+
+
+def test_falha_depois_de_gravar_pontos_nao_cai_no_leitor_lento(tmp_path, monkeypatch):
+    f, _, _ = _e57(tmp_path)
+    from tls_mangue import e57_stream
+    original = e57_stream.ler_scan
+
+    def quebra_no_3o_bloco(*a, **k):
+        for i, item in enumerate(original(*a, **k)):
+            if i == 2:
+                raise RuntimeError("bug no meio")
+            yield item
+    monkeypatch.setattr(e57_stream, "ler_scan", quebra_no_3o_bloco)
+    monkeypatch.setattr("mangue_app.recorte_arquivo._grava_pacote", lambda *a, **k: pytest.fail("ja havia pontos gravados"))
+    # poligono que pega pontos ja nos 2 primeiros blocos
+    with pytest.raises(RuntimeError, match="bug no meio"):
+        salvar_recorte_laz(Path(f), tmp_path / "s.laz", np.array([[-1.0, -1.0], [7, -1], [7, 7], [-1, 7]]) + 0, np.array([500000.0, 7400000.0, 0.0]), None, bloco=1000)
+    assert list(tmp_path.glob("s.laz*")) == []
+
+
+def test_falta_de_memoria_ao_salvar_propaga(tmp_path, monkeypatch):
+    f, _, _ = _e57(tmp_path)
+    from tls_mangue import e57_stream
+
+    def sem_memoria(*a, **k):
+        raise MemoryError()
+        yield
+    monkeypatch.setattr(e57_stream, "ler_scan", sem_memoria)
+    monkeypatch.setattr("mangue_app.recorte_arquivo._grava_pacote", lambda *a, **k: pytest.fail("nao deve cair no leitor de memoria cheia"))
+    with pytest.raises(MemoryError):
+        salvar_recorte_laz(Path(f), tmp_path / "s.laz", QUADRADO, np.array([500000.0, 7400000.0, 0.0]), None)
+    assert list(tmp_path.glob("s.laz*")) == []

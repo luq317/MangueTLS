@@ -66,4 +66,4 @@ jobs:
           files: dist_final/*
           body_path: packaging/NOTAS_VERSAO.md
           prerelease: ${{ contains(github.ref_name, 'b') }}
-          make_latest: true
+          make_latest: ${{ !contains(github.ref_name, 'b') }}

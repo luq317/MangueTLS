@@ -1,6 +1,7 @@
 // Passo 2: recortar a parcela. Retângulo (arrastar o mouse) ou polígono (um clique por vértice) desenhados na vista de cima,
 // cantos digitados ou de um CSV (x,y), ou sugestão automática. A faixa clara e o escurecimento fora do recorte vêm de
 // cena.desenhaRecorte; depois de "Aplicar" a vista mostra só o que está dentro (com o botão "Mostrar tudo").
+import { retanguloDosCampos } from "./recorte_numeros.js";
 const fmt = (v, d) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const PX_ALCA = 12;      // raio de captura das alças, em pixels da tela
 const PX_MIN_ARRASTO = 5;  // arrasto menor que isso é só um clique
@@ -389,7 +390,8 @@ export function monta(ctx) {
     const ang = parseFloat(q("#rc-ang").value), r = proposto || atual;
     if (!r || r.poligono || !Number.isFinite(ang)) return;
     deixaVerTudo();
-    proposto = propostoRet(r.cx, r.cy, r.w, r.h, ang);
+    const g = retanguloDosCampos({ cx: q("#rc-cx").value, cy: q("#rc-cy").value, w: q("#rc-w").value, h: q("#rc-h").value }, r, ang);   // vale o que está digitado
+    proposto = propostoRet(g.cx, g.cy, g.w, g.h, g.ang);
     mostra(true); redesenha();
   });
 

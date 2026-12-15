@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .registro import liga_arquivo
+from .registro import liga_arquivo, desliga_arquivo
 from .sessao import Sessao, ErroSessao
 
 ARQ_PARAMETROS = "parametros.json"
@@ -97,6 +97,9 @@ class Projeto:
         self.id = id_do_projeto(self.pasta)
         self.voxel = 0.02
         self.nuvem = None
+        self.camadas = None  # camadas (scans) escolhidas; None = automatico
+        self.info_carga = {}  # o que Sessao.carregar devolveu na ultima abertura (tem_cor, avisos...)
+        self._log = None  # handler do log.txt deste projeto
         self._token = uuid.uuid4().hex  # identifica esta sessao (vale mesmo dentro do mesmo processo)
         self._com_bloqueio = False
 
@@ -146,7 +149,10 @@ class Projeto:
         raise ErroSessao("Nao foi possivel reservar o projeto (arquivo de bloqueio). Tente de novo.", 409)
 
     def fechar(self):
-        """Libera o bloqueio (so se for desta sessao)."""
+        """Libera o bloqueio (so se for desta sessao) e solta o log.txt (so se ainda for o deste projeto)."""
+        if self._log is not None:
+            desliga_arquivo(self._log)
+            self._log = None
         arq = self.pasta / ARQ_BLOQUEIO
         if self._com_bloqueio:
             try:
@@ -167,24 +173,28 @@ class Projeto:
         except (OSError, ValueError):
             raise ErroSessao(f"O arquivo {ARQ_PARAMETROS} do projeto esta danificado.", 422)
 
-    def abrir(self, nuvem, voxel=0.02, progress=None):
-        """Abre ou cria o projeto a partir de uma nuvem. Se a pasta ja e um projeto da mesma nuvem e do mesmo voxel,
-        usa a nuvem reduzida em cache e restaura as correcoes. Retorna o id do projeto."""
+    def abrir(self, nuvem, voxel=0.02, progress=None, camadas=None, reler=False):
+        """Abre ou cria o projeto a partir de uma nuvem. Se a pasta ja e um projeto da mesma nuvem, do mesmo voxel e das
+        mesmas camadas, usa a nuvem reduzida em cache e restaura as correcoes (reler=True descarta o cache e le de novo).
+        Retorna o id do projeto."""
         progress = progress or (lambda f, msg="": None)
         self._bloquear()
         try:
-            liga_arquivo(self.pasta)
+            self._log = liga_arquivo(self.pasta)
             nuvem = Path(nuvem)
             if not nuvem.exists():
                 raise ErroSessao(f"Arquivo da nuvem nao encontrado: {nuvem}", 404)
             self.nuvem, self.voxel = str(nuvem), float(voxel)
+            self.camadas = [int(i) for i in camadas] if camadas else None
             antigo = self.le_parametros(self.pasta)
             cache = self.pasta / ARQ_CACHE
-            reaproveita = bool(antigo) and antigo.get("nuvem") == self.nuvem and antigo.get("voxel") == self.voxel and cache.exists()
+            reaproveita = (bool(antigo) and not reler and antigo.get("nuvem") == self.nuvem and antigo.get("voxel") == self.voxel
+                           and antigo.get("camadas") == self.camadas and cache.exists())
             if not reaproveita and cache.exists():
-                cache.unlink()  # outra nuvem ou outro voxel: o cache nao vale
+                cache.unlink()  # outra nuvem, voxel ou escolha de camadas (ou pedido para reler): o cache nao vale
             progress(0.05, "Abrindo a nuvem do cache do projeto" if reaproveita else "Lendo e reduzindo a nuvem (pode demorar alguns minutos)")
-            info = self.sessao.carregar(nuvem, thin=self.voxel, cache=cache, progress=progress)
+            info = self.sessao.carregar(nuvem, thin=self.voxel, cache=cache, camadas=self.camadas, progress=progress)
+            self.info_carga = {k: info[k] for k in ("tem_cor", "tem_intensidade", "aviso_cor", "leitor", "aviso_camadas")}
             progress(0.9, "Restaurando o projeto" if reaproveita else "Salvando o projeto")
             if reaproveita:
                 self._restaurar(antigo)
@@ -201,7 +211,7 @@ class Projeto:
         par = self.le_parametros(self.pasta)
         if not par:
             raise ErroSessao(f"A pasta {self.pasta} nao e um projeto do MangueTLS (falta {ARQ_PARAMETROS}). Informe a nuvem.", 404)
-        return self.abrir(par["nuvem"], par.get("voxel", 0.02), progress)
+        return self.abrir(par["nuvem"], par.get("voxel", 0.02), progress, camadas=par.get("camadas"))
 
     def _restaurar(self, par):
         arq = self.pasta / ARQ_CORRECOES
@@ -217,7 +227,7 @@ class Projeto:
     def salvar(self):
         s = self.sessao
         self.pasta.mkdir(parents=True, exist_ok=True)
-        _grava_json(self.pasta / ARQ_PARAMETROS, dict(versao=1, nuvem=self.nuvem, voxel=self.voxel, origem_xyz=s.origin,
+        _grava_json(self.pasta / ARQ_PARAMETROS, dict(versao=1, nuvem=self.nuvem, voxel=self.voxel, camadas=self.camadas, origem_xyz=s.origin,
                                                       recorte=s.crop, params=s.p.__dict__))
         _grava_json(self.pasta / ARQ_CORRECOES, s.estado())
 

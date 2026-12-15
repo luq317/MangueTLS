@@ -8,14 +8,22 @@ _NOMES = ("mangue_app", "tls_mangue")
 _ATUAL = None  # handler do projeto aberto
 
 
+def desliga_arquivo(handler=None):
+    """Solta o log.txt do projeto aberto. Com `handler`, so age se ele ainda for o atual (um projeto antigo que fecha
+    depois de o novo abrir nao solta o log do novo)."""
+    global _ATUAL
+    if _ATUAL is None or (handler is not None and handler is not _ATUAL):
+        return
+    for nome in _NOMES:
+        logging.getLogger(nome).removeHandler(_ATUAL)
+    _ATUAL.close()
+    _ATUAL = None
+
+
 def liga_arquivo(pasta):
     """Grava os loggers mangue_app e tls_mangue em <pasta>/log.txt. Remove o handler do projeto anterior."""
     global _ATUAL
-    if _ATUAL is not None:
-        for nome in _NOMES:
-            logging.getLogger(nome).removeHandler(_ATUAL)
-        _ATUAL.close()
-        _ATUAL = None
+    desliga_arquivo()
     pasta = Path(pasta)
     pasta.mkdir(parents=True, exist_ok=True)
     h = logging.FileHandler(pasta / "log.txt", encoding="utf-8")

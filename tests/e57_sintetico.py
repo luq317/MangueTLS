@@ -50,7 +50,7 @@ def _empacota_bits(valores, largura):
 
 def escreve_e57(path, scans, extras=("estado2bits", "cor"), precisao="single", bloco=1024, esferico=False, coord_bits=None):
     """scans: lista de dicts {nome, xyz (n,3), pose=(w,x,y,z,tx,ty,tz) ou None, rgb (n,3) uint8 e intensidade (n,)
-    opcionais}. `bloco` deve ser multiplo de 8.
+    opcionais, e limites=True para gravar o cartesianBounds}. `bloco` deve ser multiplo de 8.
     extras: campos alem de x,y,z: 'estado2bits' (Integer 0..2), 'bit1' (Integer 0..1), 'cor' (R,G,B Integer 0..255),
     'cor16' (Integer 0..65535, gravada como c*257), 'cor_float' (Float 0..1, gravada como c/255), 'intensidade'
     (Integer 0..255), 'intensidade_float' (Float 0..255).
@@ -126,8 +126,14 @@ def escreve_e57(path, scans, extras=("estado2bits", "cor"), precisao="single", b
             pose = (f'<pose type="Structure"><rotation type="Structure"><w type="Float">{w}</w><x type="Float">{x}</x>'
                     f'<y type="Float">{y}</y><z type="Float">{z}</z></rotation><translation type="Structure">'
                     f'<x type="Float">{tx}</x><y type="Float">{ty}</y><z type="Float">{tz}</z></translation></pose>')
+        limites = ""
+        if sc.get("limites"):   # cartesianBounds (do xyz do scan, sem pose), como os E57 de scanners gravam
+            xyz_l = np.asarray(sc["xyz"], float)
+            lo, hi = xyz_l.min(axis=0), xyz_l.max(axis=0)
+            limites = '<cartesianBounds type="Structure">' + "".join(
+                f'<{e}{t} type="Float">{v!r}</{e}{t}>' for k, e in enumerate("xyz") for t, v in (("Minimum", float(lo[k])), ("Maximum", float(hi[k])))) + '</cartesianBounds>'
         xml_sc += (f'<vectorChild type="Structure"><name type="String"><![CDATA[{sc["nome"]}]]></name>'
-                   f'<guid type="String"><![CDATA[{{00000000-0000-0000-0000-{ini:012d}}}]]></guid>{pose}'
+                   f'<guid type="String"><![CDATA[{{00000000-0000-0000-0000-{ini:012d}}}]]></guid>{pose}{limites}'
                    f'<points type="CompressedVector" fileOffset="{fis(ini)}" recordCount="{n}">'
                    f'<prototype type="Structure">{proto}</prototype>'
                    f'<codecs type="Vector" allowHeterogeneousChildren="1"/></points></vectorChild>')

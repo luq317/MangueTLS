@@ -146,3 +146,36 @@ def ler_nuvem(path, thin, camadas=None, progresso=None, _bloco=5_000_000):
     raw = read_cloud(str(p), thin=None, info=info)
     local, origem = _local(raw); del raw
     return Nuvem(thin_voxel(local, thin), origem, None, None, {"leitor": info["leitor"], "camadas": None})
+
+
+def _caixa_no_arquivo(scan):
+    """Caixa (xmin, xmax, ymin, ymax, zmin, zmax) do scan no referencial do arquivo (pose aplicada aos 8 cantos), ou None."""
+    b = scan.get("bounds")
+    if b is None:
+        return None
+    if scan.get("pose_rt") is not None:
+        R, t = scan["pose_rt"]
+        cantos = np.array([[b[a], b[2 + c], b[4 + d]] for a in (0, 1) for c in (0, 1) for d in (0, 1)]) @ np.asarray(R).T + np.asarray(t)
+        lo, hi = cantos.min(axis=0), cantos.max(axis=0)
+        return [lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]]
+    return list(b)
+
+
+def dentro_de(scans, tol=0.01):
+    """Para cada scan (na ordem dada): o indice (campo "i") da camada de caixa maior que contem a dele, ou None.
+    Caixas iguais: so a de menor indice conta como a que contem. Sem cartesianBounds, o scan nao entra na conta."""
+    caixas = [_caixa_no_arquivo(s) for s in scans]
+    vol = lambda c: (c[1] - c[0]) * (c[3] - c[2]) * (c[5] - c[4])
+    saida = []
+    for k, c in enumerate(caixas):
+        melhor = None
+        for j, o in enumerate(caixas):
+            if j == k or c is None or o is None:
+                continue
+            contem = all(o[2 * a] <= c[2 * a] + tol and o[2 * a + 1] >= c[2 * a + 1] - tol for a in range(3))
+            igual = all(abs(o[m] - c[m]) <= tol for m in range(6))
+            if contem and not (igual and scans[j]["i"] > scans[k]["i"]):
+                if melhor is None or vol(o) > vol(caixas[melhor]):
+                    melhor = j
+        saida.append(None if melhor is None else scans[melhor]["i"])
+    return saida

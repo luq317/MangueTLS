@@ -30,6 +30,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .exportar import MSG_SEM_ARVORES, arvores_ativas, exportar as exporta_parcela, nome_seguro
 from .projeto import Projeto, id_do_projeto
 from .sessao import ErroSessao, SPECIES, CONDS, MSG_ZERO_FUSTES
+from tls_mangue.e57_stream import listar_scans, escolher_scans, tem_cor, tem_intensidade
+from tls_mangue.leitura import dentro_de
 
 log = logging.getLogger("mangue_app")
 
@@ -157,6 +159,8 @@ class AbrirIn(BaseModel):
     nuvem: Optional[str] = None
     pasta: Optional[str] = None
     voxel: float = Field(0.02, gt=0.0, le=0.5)
+    camadas: Optional[List[int]] = None  # scans do E57 a ler (None = escolha automatica)
+    reler: bool = False  # descarta o cache do projeto e le o arquivo de novo
 
 
 class RegistroIn(BaseModel):
@@ -365,19 +369,38 @@ def criar_app(projetos=None, nuvem_inicial=None):
             if nuvem is None:
                 novo.abrir_existente(progresso)
             else:
-                novo.abrir(nuvem, dados.voxel, progresso)
+                novo.abrir(nuvem, dados.voxel, progresso, camadas=dados.camadas, reler=dados.reler)
             with estado.trava:
                 if estado.projeto is not None:
                     estado.projeto.fechar()
                 estado.projeto = novo
             s = novo.sessao
             return dict(id=novo.id, pasta=str(novo.pasta), n=int(len(s.raw)), n_tela=int(len(s.disp)), extent=(s.raw.max(0) - s.raw.min(0)).tolist(),
-                        origin=s.origin.tolist(), recorte=s.crop, n_arvores=len(s.stems), reaberto=bool(s.stems))
+                        origin=s.origin.tolist(), recorte=s.crop, n_arvores=len(s.stems), reaberto=bool(s.stems), **novo.info_carga)
 
         tid = estado.lancar("Abrir a nuvem", trabalho)
         return dict(id=id_do_projeto(pasta), tarefa=tid)
 
     # ---- nuvem
+    @app.get("/api/nuvem/camadas")
+    def nuvem_camadas(caminho: str):
+        """Camadas (scans) do E57 antes de abrir: para escolher quais ler. Outros formatos nao tem camadas."""
+        arq = Path(caminho).expanduser()
+        if not arq.exists():
+            raise ErroApi(404, f"Arquivo da nuvem nao encontrado: {arq}")
+        vazio = dict(camadas=[], sugeridas=[])
+        if arq.suffix.lower() != ".e57":
+            return vazio
+        try:
+            scans = listar_scans(str(arq))
+        except Exception as e:  # o leitor tambem cai no pacote e57 nesse caso: o arquivo abre, so sem escolha de camadas
+            log.warning("camadas: nao foi possivel listar os scans de %s: %s", arq, e)
+            return vazio
+        dentro = dentro_de(scans)
+        camadas = [dict(i=sc["i"], nome=sc["nome"], n=sc["n"], pose=bool(sc["pose"]), cor=tem_cor(sc),
+                        intensidade=tem_intensidade(sc), dentro_de=d) for sc, d in zip(scans, dentro)]
+        return dict(camadas=camadas, sugeridas=escolher_scans(scans))
+
     @app.get("/api/nuvem/amostra")
     def nuvem_amostra(n: int = LIMITE_AMOSTRA, modo: str = "altura"):
         s = sessao()

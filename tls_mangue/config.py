@@ -38,11 +38,15 @@ class Params:
     min_arc_deg: float = 120.0      # arco minimo visto do circulo (bins de 10 graus)
     max_circle_rmse: float = 0.015  # m
     max_inner_fraction: float = 0.25  # fracao maxima de pontos dentro de 0,6 r (rejeita blocos densos)
+    edge_buffer: float = 2.0        # m. Faixa alem do recorte em que se detecta (so conta a arvore com centro dentro)
+    sparse_min_points: int = 40     # aglomerados com menos pontos que isso na fatia sao "esparsos"
+    min_arc_sparse_deg: float = 60.0  # arco minimo para circulos de aglomerados esparsos
 
     # ---- 4. Ligacao entre fatias e raizes-escora ----
     link_dist: float = 0.15         # m. Deslocamento horizontal maximo entre fatias
     max_gap_slices: int = 2         # fatias consecutivas sem circulo toleradas
     min_chain_slices: int = 6       # fatias minimas por fuste
+    min_chain_slices_sparse: int = 4  # fatias minimas quando a maioria dos circulos da cadeia e esparsa (LOW_DENSITY)
     max_lean_deg: float = 40.0      # inclinacao maxima do eixo (60 ainda nao e suportado pelos dados: ver docs/VALIDACAO_PACOTES.md)
     tilt_link_max_deg: float = 40.0  # graus. Limite do elo da 2a passada de cadeias inclinadas: usa min(max_lean_deg, este); max_lean_deg segue como filtro de aceitacao
     tilt_min_deg: float = 10.0      # graus. A partir daqui o DAP e medido perpendicular ao eixo (abaixo: horizontal, como antes)

@@ -75,8 +75,9 @@ def _refine(xy, cx, cy, r):
     return sol.x[0], sol.x[1], abs(sol.x[2])
 
 
-def ransac_circle(xy, p, rng):
-    """Circulo por RANSAC com limites de raio. Retorna dict ou None."""
+def ransac_circle(xy, p, rng, min_arc=None):
+    """Circulo por RANSAC com limites de raio. Retorna dict ou None. min_arc substitui p.min_arc_deg se dado."""
+    min_arc = p.min_arc_deg if min_arc is None else min_arc
     n = len(xy)
     if n < p.min_inliers:
         return None
@@ -110,7 +111,7 @@ def ransac_circle(xy, p, rng):
     ang = np.degrees(np.arctan2(xy[inl, 1] - cy, xy[inl, 0] - cx)) % 360
     arc = 10.0 * len(np.unique((ang // 10).astype(int)))
     inner = float((d < 0.6 * r).sum()) / max(1, int((d < 1.3 * r).sum()))
-    if rmse > p.max_circle_rmse or arc < p.min_arc_deg or inner > p.max_inner_fraction:
+    if rmse > p.max_circle_rmse or arc < min_arc or inner > p.max_inner_fraction:
         return None
     return {"x": cx, "y": cy, "r": r, "rmse": rmse, "arc": arc, "n": int(inl.sum()), "inl": inl}
 
@@ -123,13 +124,15 @@ def circles_in_slice(xy, p, rng):
     out = []
     for c in np.unique(lab[lab >= 0]):
         pts = xy[lab == c]
+        esparso = len(pts) < p.sparse_min_points
+        arc_min = min(p.min_arc_deg, p.min_arc_sparse_deg) if esparso else p.min_arc_deg
         for _ in range(p.max_circles_per_cluster):
             if len(pts) < p.min_inliers:
                 break
-            circ = ransac_circle(pts, p, rng)
+            circ = ransac_circle(pts, p, rng, arc_min)
             if circ is None:
                 break
-            out.append({k: v for k, v in circ.items() if k != "inl"})
+            out.append({**{k: v for k, v in circ.items() if k != "inl"}, "sparse": esparso})
             pts = pts[~circ["inl"]]
     return out
 
@@ -185,10 +188,10 @@ def _tilted_chains(chains, p):
     cadeia que atinge min_chain_slices e tem inclinacao >= tilt_min_deg. As cadeias existentes nao sao alteradas."""
     circ = []
     for ch in chains:
-        if len(ch["z"]) < p.min_chain_slices:
+        if len(ch["z"]) < _min_slices(ch, p):
             for i in range(len(ch["z"])):
                 circ.append((ch["z"][i], {"x": ch["x"][i], "y": ch["y"][i], "r": ch["r"][i],
-                                          "rmse": ch["rmse"][i], "arc": ch["arc"][i]}))
+                                          "rmse": ch["rmse"][i], "arc": ch["arc"][i], "sparse": (ch.get("sparse") or [False] * len(ch["z"]))[i]}))
     if len(circ) < p.min_chain_slices:
         return []
     tan_max = math.tan(math.radians(min(p.max_lean_deg, p.tilt_link_max_deg)))
@@ -229,7 +232,7 @@ def _tilted_chains(chains, p):
                 new.append(_new_chain(h, cd))
     out = []
     for ch in new:
-        if len(ch["z"]) < p.min_chain_slices:
+        if len(ch["z"]) < _min_slices(ch, p):
             continue
         bx, by = _axis(ch)
         if math.degrees(math.atan(math.hypot(bx[0], by[0]))) >= p.tilt_min_deg:
@@ -237,15 +240,26 @@ def _tilted_chains(chains, p):
     return out
 
 
+def _frac_sparse(ch):
+    return float(np.mean(ch["sparse"])) if ch.get("sparse") else 0.0
+
+
+def _min_slices(ch, p):
+    """Fatias minimas: min_chain_slices_sparse se a maioria dos circulos da cadeia e esparsa, senao min_chain_slices."""
+    if _frac_sparse(ch) > 0.5:
+        return min(p.min_chain_slices, p.min_chain_slices_sparse)
+    return p.min_chain_slices
+
+
 def _new_chain(h, cd):
-    ch = {"z": [], "x": [], "y": [], "r": [], "rmse": [], "arc": [], "miss": 0}
+    ch = {"z": [], "x": [], "y": [], "r": [], "rmse": [], "arc": [], "sparse": [], "miss": 0}
     _append(ch, h, cd)
     return ch
 
 
 def _append(ch, h, cd):
     ch["z"].append(h); ch["x"].append(cd["x"]); ch["y"].append(cd["y"]); ch["r"].append(cd["r"])
-    ch["rmse"].append(cd["rmse"]); ch["arc"].append(cd["arc"]); ch["miss"] = 0
+    ch["rmse"].append(cd["rmse"]); ch["arc"].append(cd["arc"]); ch["sparse"].append(bool(cd.get("sparse", False))); ch["miss"] = 0
 
 
 def _predict(ch, h):
@@ -267,13 +281,14 @@ def filter_chains(chains, p):
     keep = []
     for ch in chains:
         n = len(ch["z"])
-        if n < p.min_chain_slices:
+        if n < _min_slices(ch, p):
             continue
         bx, by = _axis(ch)
         lean = math.degrees(math.atan(math.hypot(bx[0], by[0])))
         if lean > p.max_lean_deg:
             continue
         ch["lean_deg"] = lean
+        ch["frac_sparse"] = _frac_sparse(ch)
         ch["r_med"] = float(np.median(ch["r"]))
         keep.append(ch)
     out = []
@@ -489,8 +504,10 @@ def measure_stem(ch, xyz_n, p):
         flags.append("LOW_ARC")
     if np.isfinite(cv) and cv > p.stable_cv:
         flags.append("UNSTABLE_RADIUS")
+    if ch.get("frac_sparse", 0.0) > 0.5:
+        flags.append("LOW_DENSITY")
     fl = set(flags)
-    if (q < p.min_quality or "DBH_EXTRAPOLATED" in fl or "HIGH_DBH_HEIGHT" in fl
+    if (q < p.min_quality or "LOW_DENSITY" in fl or "DBH_EXTRAPOLATED" in fl or "HIGH_DBH_HEIGHT" in fl
             or ("FEW_SLICES" in fl and "LOW_ARC" in fl)):
         flags.append("REVIEW")
     return {

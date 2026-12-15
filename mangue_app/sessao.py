@@ -417,7 +417,7 @@ class Sessao:
     def solo(self, progress=None):
         progress = progress or (lambda f, msg="": None)
         p = self.p
-        m = self.mask(self.raw, margin=1.0)
+        m = self.mask(self.raw, margin=p.edge_buffer + 1.0)
         xyz = self.raw[m].astype(np.float64)
         if len(xyz) < 1000:
             raise ErroSessao("Poucos pontos dentro do recorte. Ajuste o recorte para cobrir a parcela.", 422)
@@ -501,7 +501,7 @@ class Sessao:
             raise ErroSessao("Rode o solo antes de detectar os troncos.", 409)
         (progress or (lambda f, msg="": None))(0.1, "Detectando fustes e medindo o DAP")
         self._empilhar()
-        m = self.mask(self.xyz_n, margin=0.5)
+        m = self.mask(self.xyz_n, margin=self.p.edge_buffer)
         try:
             stems, rep = detect_stems(self.xyz_n[m], self.p)
         except (RuntimeError, ValueError):

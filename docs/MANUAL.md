@@ -105,7 +105,15 @@ Clique em **Colorir pela altura acima do solo** para conferir: o chão deve fica
 
 ## 6. Passo 4: classes
 
-**Em construção.** Este passo vai separar solo, folhas, troncos e raízes. Por enquanto, siga direto para o passo 5.
+Este passo classifica cada ponto do recorte em **solo**, **tronco**, **raiz** ou **outro** (copa, folhas, mato), a partir do solo (passo 3) e dos troncos detectados no passo 5. **Detecte os troncos antes** (se ainda não fez, o programa avisa).
+
+1. Clique em **Classificar pontos**. Há uma barra de progresso; em nuvem grande pode levar um tempo.
+2. A tabela mostra quantos pontos há em cada classe, com a cor de cada uma.
+3. Clique em **Ver por classe** para pintar a nuvem pelas classes e **Voltar à cor normal** para desfazer.
+
+O arquivo LAZ exportado no passo 6 leva a classe de cada ponto no campo de classificação. Os códigos são **próprios do MangueTLS** (não são os da ASPRS): **1 outro, 2 solo, 3 tronco, 4 raiz**. **A classe raiz é exploratória**: não use como resultado.
+
+Se mudar o recorte, o solo ou as árvores, classifique de novo: a classificação antiga deixa de valer.
 
 ## 7. Passo 5: árvores e DAP
 
@@ -129,6 +137,12 @@ Cada árvore aparece na vista 3D (quadrado branco e eixo do tronco) e numa linha
 | **Conf.** | `! baixa` (laranja) quando há poucos pontos no tronco ou a medida foi marcada para revisão |
 | **Chão** | `não` quando o solo sob a árvore foi só interpolado, não medido |
 | **Alt. est.** | `sim` quando a altura veio da copa e não do tronco seguido até o topo (só com a estimativa pela copa ligada; no padrão fica sempre `não`) |
+
+### Raízes (exploratório)
+
+Marque ou desmarque **Mostrar raízes** abaixo da tabela para ver, em marrom escuro, os rizóforos (raízes-escora em arco) ligados a cada tronco. **Tudo sobre raízes é exploratório: o volume não foi validado contra medida de campo.** O detector acha muitos rizóforos, mas parte é ruído (pneumatóforos, galhos baixos), e ainda deixa raízes visíveis de fora ou as liga ao tronco de um vizinho.
+
+Quando a árvore tem **3 ou mais rizóforos**, a coluna **Sug.** mostra **Rh?**: um indício fraco de *Rhizophora* (nos testes, só 12,2% das *Rhizophora* recebem e 6,8% das *Avicennia*/*Laguncularia* recebem sem ser). Ela **não muda a espécie sozinha**: clique na etiqueta para aplicar *Rh*. Se não quiser a sugestão, ponha `root_suggest_min = 0`. Veja as [limitações](LIMITACOES.md).
 
 Clique no título de uma coluna para ordenar. Ordene por **Arco**, **Erro** ou **Qual.** para conferir primeiro as árvores mais duvidosas.
 
@@ -168,7 +182,8 @@ Clique em **Gerar relatório e arquivos**. Os links abrem cada arquivo:
 | `relatorio_<parcela>.pdf` e `.html` | relatório da parcela, com figuras e tabelas |
 | `arvores_corrigidas.csv` | uma linha por árvore, já com as suas correções |
 | `resumo_parcela.csv` | DAP médio, altura média, densidade (árvores/ha) e área basal (m²/ha) |
-| `nuvem_rotulada.laz` | a nuvem com o número da árvore de cada ponto, para abrir no CloudCompare |
+| `nuvem_rotulada.laz` | a nuvem com o número da árvore de cada ponto e a classe (1 outro, 2 solo, 3 tronco, 4 raiz), para abrir no CloudCompare |
+| `raizes.csv` | uma linha por árvore com os rizóforos: `n_rizoforos`, `n_rizoforos_05m`, `diam_med_cm`, `diam_max_cm`, `alt_max_m`, `vol_0a4m_m3` (volume de 0 a 4 m), `sugestao_especie` (`Rh?` ou vazio) e `exploratorio` (sempre `sim`). **Exploratório.** |
 | `correcoes.json` | histórico de todas as correções |
 
 Árvores removidas na revisão não entram no relatório.

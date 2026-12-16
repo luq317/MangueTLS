@@ -1,3 +1,24 @@
+## MangueTLS 0.4.0b3 (em desenvolvimento)
+
+**Terceira versão de teste, ainda em desenvolvimento: guarda e mede os rizóforos (raízes-escora) de cada árvore, classifica os pontos e sugere "Rh?". Tudo sobre raízes é exploratório.** Se você só quer usar o programa no trabalho, continue com a versão 0.3.0 até a versão final sair.
+
+### Novidades
+- **Rizóforos por árvore (exploratório).** O programa passa a guardar as raízes em arco que antes descartava e a ligá-las ao tronco mais próximo (até 1 m). A planilha `raizes.csv` tem uma linha por árvore, com número, diâmetro, altura e volume de 0 a 4 m, e a coluna `exploratorio` sempre `sim`. Na vista 3D, *Mostrar raízes* liga e desliga os rizóforos em marrom escuro.
+- **Passo 4: classes.** *Classificar pontos* separa solo, tronco, raiz e outro; *Ver por classe* pinta a nuvem. O LAZ exportado leva a classe de cada ponto, com códigos próprios do MangueTLS (1 outro, 2 solo, 3 tronco, 4 raiz; não são os da ASPRS).
+- **"Rh?" na coluna Sug.** Aparece quando a árvore tem 3 ou mais rizóforos. É um indício fraco e **nunca muda a espécie sozinho**: você precisa clicar para aplicar. `root_suggest_min = 0` desliga.
+
+### Limitações
+- **O volume de raízes não foi validado contra medida de campo.** O detector acha muitos rizóforos em arco, mas parte das cadeias é ruído (pneumatóforos, galhos baixos), e ainda deixa raízes visíveis de fora ou as liga ao tronco de um vizinho.
+- **"Rh?" é fraco:** com 3 rizóforos, 12,2% das *Rhizophora* recebem a sugestão e 6,8% das *Avicennia*/*Laguncularia* também (167 árvores pareadas com o campo, em 5 parcelas).
+- Raízes de troncos cortados pelo recorte são descartadas. A classificação dos pontos perde a validade se você mudar o recorte, o solo ou as árvores: classifique de novo.
+- **Os troncos detectados e suas medidas não mudaram** em relação à 0.4.0b2.
+
+Continua valendo tudo o que está em [Limitações](https://github.com/luq317/MangueTLS/blob/main/docs/LIMITACOES.md). Projetos salvos na 0.4.0b2 abrem normalmente; para ter as raízes, rode de novo *Detectar troncos*.
+
+Problemas: abra uma [issue](https://github.com/luq317/MangueTLS/issues) com uma foto da tela e o `log.txt`. Não anexe nuvens nem planilhas.
+
+---
+
 ## MangueTLS 0.4.0b2 (versão de teste)
 
 **Segunda versão de teste: mede melhor troncos inclinados, árvores com vários troncos, árvores na borda do recorte e a altura. Ainda não substitui a conferência na tela.** Se você só quer usar o programa no trabalho, continue com a versão 0.3.0 até a versão final sair.

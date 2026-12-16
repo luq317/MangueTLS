@@ -54,6 +54,11 @@ class Params:
     root_attach_margin: float = 0.12  # m. Margem para considerar que uma cadeia encosta no tronco
     root_radius_ratio: float = 1.5  # o tronco precisa ter raio >= esta razao x o da cadeia candidata a raiz
     root_extrapolate: float = 1.5   # m. Quanto o eixo da cadeia candidata a raiz e prolongado para cima
+    root_assign_dist: float = 1.0   # m. Rizoforo mais longe que isso de qualquer fuste nao e atribuido
+    root_suggest_min: int = 3       # rizoforos por arvore a partir dos quais se sugere Rhizophora (Rh?)
+    class_ground_tol: float = 0.10  # m. Pontos ate esta altura sao solo
+    class_radius_factor: float = 1.15  # raio do cilindro de tronco = fator x raio do fuste
+    class_margin: float = 0.03      # m. Folga somada ao raio do cilindro de tronco
     multi_stem_dist: float = 0.5    # m. Fustes com bases mais proximas que isso formam uma arvore
     merge_radius: float = 0.12      # m. Cadeias mais proximas que isso sao duplicatas
 

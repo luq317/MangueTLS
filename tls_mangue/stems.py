@@ -276,7 +276,7 @@ def _axis(ch):
     return bx, by
 
 
-def filter_chains(chains, p):
+def filter_chains(chains, p, roots_out=None):
     """Remove cadeias curtas, muito inclinadas e raizes-escora (cadeias finas que encostam em um tronco mais grosso)."""
     keep = []
     for ch in chains:
@@ -295,6 +295,8 @@ def filter_chains(chains, p):
     for a in keep:
         if not _is_root(a, keep, p):
             out.append(a)
+        elif roots_out is not None:
+            roots_out.append(a)
     # duplicatas: cadeias que coincidem em alguma fatia comum sao o mesmo fuste (ex.: raiz que se funde ao tronco)
     out.sort(key=lambda c: -len(c["z"]))
     final = []
@@ -636,12 +638,16 @@ def detect_stems(xyz_n, p, seed=0, dtm=None, chao=None):
     """Pipeline completo de fustes. xyz_n: (N,3) com z = altura acima do solo."""
     chains = build_chains(xyz_n, p, seed)
     n_raw = len(chains)
-    chains = filter_chains(chains, p)
+    roots = []
+    chains = filter_chains(chains, p, roots_out=roots)
     stems = [measure_stem(c, xyz_n, p, dtm=dtm, chao=chao) for c in chains]
     stems.sort(key=lambda s: (s["x"], s["y"]))
     for i, s in enumerate(stems, 1):
         s["stem_id"] = i
-    return stems, {"chains_raw": n_raw, "stems": len(stems)}
+    from .raizes import atribuir
+    n_sem = atribuir(roots, stems, p)
+    return stems, {"chains_raw": n_raw, "stems": len(stems), "raizes_sem_arvore": n_sem,
+                   "rizoforos": len(roots)}
 
 
 def label_points(xyz_n, stems, p):

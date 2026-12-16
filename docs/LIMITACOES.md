@@ -37,7 +37,7 @@ Regras novas de medição (pacotes 2 e 3):
 - O DAP é medido **0,30 m acima da última raiz-escora** (antes, 0,10 m).
 - Em tronco inclinado, o DAP é perpendicular ao eixo. A inclinação máxima aceita continua **40°** (`max_lean_deg`). Aceitar até 60° aumentou os falsos positivos e o erro do DAP nos dados reais (ver [Validação do pacote 2](VALIDACAO_PACOTES.md)); 60° só existe como ajuste e **ainda não é suportado pelos dados**.
 - A detecção usa o recorte mais 2 m de margem, mas só entram árvores com o centro dentro do recorte. Árvores na borda perdem menos pontos.
-- A altura é medida a partir do chão sob a base de cada árvore. O rastreio do tronco aceita lacunas de até 0,75 m (`height_gap`). Lacunas de 1,5 m e a estimativa pela copa existem como opção, mas pioraram o erro de altura contra o hipsômetro nos dados reais (RMSE de 2,1 para 3,1 m) e não são o padrão.
+- A altura é medida a partir do chão sob a base de cada árvore. O rastreio do tronco aceita lacunas de até 0,6 m (`height_gap`). Lacunas de 1,5 m e a estimativa pela copa existem como opção, mas pioraram o erro de altura contra o hipsômetro nos dados reais (RMSE de 1,9 para 3,1 m) e não são o padrão.
 
 ## Onde o programa ainda não foi testado
 

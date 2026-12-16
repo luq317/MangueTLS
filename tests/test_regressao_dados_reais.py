@@ -29,9 +29,9 @@ CANONICO = {
     "F2_2024": (0.84, 3.041, 50, 42, 23),
 }
 PORTAO_RECALL, PORTAO_RMSE = 0.815, 4.4
-# Padroes dos pacotes 2 e 3 (params_v3 fixa root_margin=0.10 e height_gap=0.6; e nao tem tilt_min_deg): valores atuais
+# Padroes dos pacotes 2 e 3 (params_v3 fixa root_margin=0.10 e nao tem tilt_min_deg): valores atuais
 # de Params. ground_regional_tol 0,6 e o filtro esparso (sparse_min_points 40 etc.) ja vem do padrao de Params.
-NOVOS_PADROES = dict(root_margin=0.30, max_lean_deg=40.0, tilt_min_deg=10.0, tilt_link_max_deg=40.0, height_gap=0.75)
+NOVOS_PADROES = dict(root_margin=0.30, max_lean_deg=40.0, tilt_min_deg=10.0, tilt_link_max_deg=40.0)
 
 # Linha de base da Etapa 2 com o pacote `e57` (H2 coincide; F3 coincide so no recall: 3,0948 veio de Linux/Python 3.10).
 ESPERADO_ETAPA2 = {"H2": (0.7692, 2.5318), "F3": (0.9348, 3.0948)}

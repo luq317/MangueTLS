@@ -42,7 +42,7 @@ def test_altura_com_solo_inclinado():
 
 
 def test_vao_de_1_2_m_no_tronco():
-    # opcional: height_gap maior que o padrao (0,75) atravessa o vao
+    # opcional: height_gap maior que o padrao (0,6) atravessa o vao
     rng = np.random.default_rng(2)
     st = _mede(_solo(), np.vstack([_tronco(rng, 4.0, 4.0, 0.0, 6.0), _tronco(rng, 4.0, 4.0, 7.2, 12.0)]), p=Params(height_gap=1.5))
     assert len(st) == 1
@@ -72,7 +72,7 @@ def test_chao_nao_medido():
 
 def test_defaults_e_app_nao_sobrescreve():
     assert Params().ground_regional_tol == 0.6
-    assert Params().height_gap == 0.75 and Params().height_crown_max == 0.0 and Params().height_from_base and Params().ground_base_radius == 0.5
+    assert Params().height_gap == 0.6 and Params().height_crown_max == 0.0 and Params().height_from_base and Params().ground_base_radius == 0.5
     src = (pathlib.Path(__file__).parent.parent / "mangue_app" / "sessao.py").read_text(encoding="utf-8")
     assert "ground_regional_tol" not in src
 

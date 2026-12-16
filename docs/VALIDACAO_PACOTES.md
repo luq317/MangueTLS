@@ -92,7 +92,7 @@ Portão: recall >= 0,8215 e RMSE do DAP <= 4,236 cm contra o pacote 2; precisão
 | antes (pacote 2) | 0,8315 | 0,629 | 98 | 4,036 | +0,889 | 124 / 1,99 / +0,35 | 111 / 64 | -- |
 | depois (pacote 3 completo; altura: `height_gap 1,5` + copa, não adotada) | 0,8641 | 0,636 | 99 | 3,570 | +0,872 | 128 / 3,06 / +1,73 | 117 / 70 | passa |
 | depois, `ground_regional_tol 0` | 0,8533 | 0,601 | 113 | 3,651 | +0,942 | 127 / 3,01 / +1,77 | 130 / 68 | passa (precisão -0,03) |
-| depois, padrão final (altura A: `height_gap 0,75`, sem copa) | 0,8641 | 0,636 | 99 | 3,570 | +0,872 | 128 / 2,12 / +0,57 | 117 / 70 | passa |
+| depois, padrão final (altura final: `height_gap 0,6`, sem copa) | 0,8641 | 0,636 | 99 | 3,570 | +0,872 | 128 / 1,94 / +0,32 | 117 / 70 | passa |
 
 Decisão: o portão (detecção e DAP) passa com o pacote 3; nada de detecção foi desligado. Na altura, a lacuna de 1,5 m e a copa foram desligadas (seção Altura). `ground_regional_tol 0,6` (padrão do motor, igual ao
 do app) melhora a precisão (0,636 contra 0,601 com 0) e é mantido.
@@ -133,19 +133,19 @@ dependem dos parâmetros de altura). Com o pacote 3 inicial (`height_gap 1,5` + 
 | C: `height_gap 1,5`, sem copa, altura da base | 2,60 | +1,09 |
 | `height_gap 0,6` + copa 4 m | 2,39 | +0,96 |
 | B: `height_gap 0,75`, sem copa, sem altura da base (z normalizado ponto a ponto) | 2,13 | +0,57 |
-| **A: `height_gap 0,75`, sem copa, altura da base (adotado)** | **2,12** | **+0,57** |
-| `height_gap 0,6`, sem copa, altura da base (valor do `params_v3`) | 1,94 | +0,32 |
+| A: `height_gap 0,75`, sem copa, altura da base | 2,12 | +0,57 |
+| **`height_gap 0,6`, sem copa, altura da base (adotado; valor calibrado do `params_v3`)** | **1,94** | **+0,32** |
 | `height_gap 0,6`, sem copa, sem altura da base | 1,95 | +0,32 |
 
-Padrão adotado: **A** (`height_gap 0,75`, `height_crown_max 0` = copa desligada, `height_from_base` ligado). A altura da
+Padrão adotado: **`height_gap 0,6`** (menor RMSE; é o valor calibrado do `params_v3`, então a regressão do motor não precisa sobrescrevê-lo; `height_crown_max 0` = copa desligada, `height_from_base` ligado). A altura da
 base fica ligada por desempatar a favor do chão sob a árvore (diferença de 0,01 m, dentro do ruído) e por tratar solo
-inclinado. `height_gap 0,6` é um pouco melhor (1,94 m); fica como ajuste para quem quiser. `HEIGHT_ESTIMATED` só existe com
+inclinado. `HEIGHT_ESTIMATED` só existe com
 `height_crown_max > 0`; `GROUND_UNMEASURED` continua sempre. O recall, a precisão, o RMSE do DAP e a borda acima não mudam.
-Alturas em A (272 fustes): média 8,41 m, mediana 9,18 m, p10 3,22 m, p90 12,26 m (pacote 2: 8,44 e 9,17 m).
+Alturas com 0,6 m (272 fustes): média 8,17 m, mediana 9,07 m, p10 3,20 m, p90 12,03 m (pacote 2: 8,44 e 9,17 m).
 
 ## Testes de regressão
 
 `tests/test_regressao_dados_reais.py` (motor: `params_v3` + `root_margin 0,30`, `max_lean_deg 40`, `tilt_min_deg 10`,
-`height_gap 0,75`, que difere do 0,6 do `params_v3`; `ground_regional_tol 0,6` vem do padrão) e `tests/test_regressao_app_real.py` (app, `Params` padrão)
+`height_gap` sem sobrescrita (0,6, igual ao `params_v3`); `ground_regional_tol 0,6` vem do padrão) e `tests/test_regressao_app_real.py` (app, `Params` padrão)
 foram recongelados com o cenário "depois". No app, por parcela (recall / RMSE): H2 0,8077 / 2,205; I2 0,6400 / 3,889;
 F3 0,9565 / 3,624; F2_2023 0,8919 / 4,511; F2_2024 0,8400 / 2,866.

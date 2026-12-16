@@ -149,3 +149,43 @@ Alturas com 0,6 m (272 fustes): média 8,17 m, mediana 9,07 m, p10 3,20 m, p90 1
 `height_gap` sem sobrescrita (0,6, igual ao `params_v3`); `ground_regional_tol 0,6` vem do padrão) e `tests/test_regressao_app_real.py` (app, `Params` padrão)
 foram recongelados com o cenário "depois". No app, por parcela (recall / RMSE): H2 0,8077 / 2,205; I2 0,6400 / 3,889;
 F3 0,9565 / 3,624; F2_2023 0,8919 / 4,511; F2_2024 0,8400 / 2,866.
+
+## Pacote 4: rizóforos e sugestão de espécie (exploratório)
+
+Validação com as 5 parcelas da bancada (`scripts/validar_raizes.py`; motor com `params_v3` + `root_margin 0,30`,
+`max_lean_deg 40`, `tilt_min_deg 10`, igual à regressão do motor; `root_assign_dist 1,0`, `root_suggest_min 3`).
+Os fustes, as medidas e as contagens de troncos ficam idênticos aos da `main` (testes de regressão com dados reais
+passam sem recongelar números). Só números agregados; nenhuma coordenada nem lista por árvore.
+
+Rizóforos capturados por parcela (cadeias que o motor descarta como raiz-escora e agora guarda):
+
+| Parcela | Fustes no polígono | Árvores | Rizóforos capturados | Em árvores do polígono | `raizes_sem_arvore` | Árvores com 3 ou mais |
+|---|---|---|---|---|---|---|
+| H2 | 29 | 24 | 2 | 1 | 0 | 0 |
+| I2 | 32 | 23 | 2 | 1 | 0 | 0 |
+| F3 | 73 | 53 | 6 | 6 | 0 | 0 |
+| F2_2023 | 91 | 81 | 15 | 15 | 0 | 0 |
+| F2_2024 | 47 | 46 | 1 | 0 | 0 | 0 |
+| **Total** | 272 | 227 | **26** | 23 | 0 | **0** |
+
+Sugestão "Rh?" contra a espécie da planilha de campo (167 árvores pareadas: 123 Rhizophora, 44 Avicennia/Laguncularia),
+por limiar `root_suggest_min` (mesmas detecções, só recontado):
+
+| Limiar | Rhizophora com "Rh?" (acerto) | Avicennia/Laguncularia com "Rh?" (falso alarme) |
+|---|---|---|
+| 1 | 8 / 123 (6,5%) | 3 / 44 (6,8%) |
+| 2 | 0 / 123 (0%) | 2 / 44 (4,5%) |
+| **3 (padrão)** | **0 / 123 (0%)** | **0 / 44 (0%)** |
+| 4 | 0 / 123 (0%) | 0 / 44 (0%) |
+| 5 | 0 / 123 (0%) | 0 / 44 (0%) |
+
+`n_rizoforos` por árvore pareada: Rhizophora mediana 0, p90 0, média 0,07, máximo 1; Avicennia/Laguncularia mediana 0,
+p90 0, média 0,11, máximo 2.
+
+Conclusão: com a captura atual (cadeias que passam pelos filtros de tamanho mínimo e inclinação máxima do motor e
+que o `_is_root` descarta), há poucos rizóforos por parcela e a sugestão "Rh?" nunca dispara com o limiar 3; com limiar 1
+o sinal não separa as espécies (acerto 6,5% contra falso alarme 6,8%). A conferência visual (`scripts/ver_raizes.py`) confirma: na nuvem de São Caetano (SCO1, recorte 15 x 15 m) há raízes-escora
+em arco bem visíveis e só 1 virou rizóforo na árvore com mais rizóforos; em I2 o único rizóforo da árvore escolhida é uma
+cadeia quase vertical (de 0,75 a 3,5 m) paralela ao tronco, mais parecida com um galho ou fuste fino do que com raiz-escora.
+Ou seja, a captura é escassa e ainda mistura objetos que não são raiz; o gargalo é a captura, não o limiar. Trocar o limiar não resolve; seria preciso capturar as raízes em arco (inclinação e curvatura) antes de a sugestão
+servir. Por enquanto "Rh?" fica como indício raro e exploratório.

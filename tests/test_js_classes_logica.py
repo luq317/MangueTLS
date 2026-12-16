@@ -14,7 +14,7 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node nao i
 
 def _node(expr):
     script = f'import("{MODULO.as_uri()}").then((m) => console.log(JSON.stringify({expr}))).catch((e) => {{ console.error(e); process.exit(1); }});'
-    r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 

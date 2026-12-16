@@ -8,7 +8,8 @@ Saidas (pasta --out):
   stems.csv                tabela por fuste (ID, X, Y, DAP, altura, area basal, qualidade, flags)
   plot_summary.csv         agregacao por parcela (todos os fustes e so os de qualidade >= min_quality)
   review_list.csv          fustes para conferir no CloudCompare ou Segfix
-  stems_labeled.laz        nuvem com tree_id (int32) e height, para revisao
+  raizes.csv               rizoforos por arvore (exploratorio; sugestao "Rh?" com 3 ou mais)
+  stems_labeled.laz        nuvem com tree_id (int32), height e classification (1 outro, 2 solo, 3 tronco, 4 raiz)
   plan_view.png            mapa dos fustes com circulos
   run.json                 parametros, versoes e relatorio do processamento
 """
@@ -30,6 +31,8 @@ from .arvores import agrupar_fustes, tabela_arvores
 from .plot_metrics import aggregate, hull_area, inside, polygon_area
 from .preprocess import preprocess
 from .stems import detect_stems, label_points
+from .classificar import classificar_pontos
+from .raizes import tabela_raizes
 
 
 def run(input_path, out_dir, plot_id="plot", plot_area=None, polygon=None, params=None, seed=0, write_cloud=True, verbose=True, relatorio=True, comando=None):
@@ -94,13 +97,14 @@ def run(input_path, out_dir, plot_id="plot", plot_area=None, polygon=None, param
     review = df[df["flags"].str.len() > 0].sort_values("quality")
     df.to_csv(out / "stems.csv", index=False, float_format="%.4f")
     tabela_arvores(df).to_csv(out / "arvores.csv", index=False, float_format="%.4f")
+    tabela_raizes(df, p).to_csv(out / "raizes.csv", index=False, float_format="%.4f")
     summ.to_csv(out / "plot_summary.csv", index=False, float_format="%.4f")
     review.to_csv(out / "review_list.csv", index=False, float_format="%.4f")
 
     log("[6/7] Rotulagem de pontos e figura")
     if write_cloud:
         lab = label_points(xyz_n, stems, p)
-        write_labeled_las(out / "stems_labeled.laz", xyz + origin, lab, zn)
+        write_labeled_las(out / "stems_labeled.laz", xyz + origin, lab, zn, classificar_pontos(xyz_n, stems, p))
     _plan_view(df, xyz_n, poly, out / "plan_view.png", plot_id)
     meta = {
         "tls_mangue_version": __version__, "python": sys.version.split()[0], "platform": platform.platform(),

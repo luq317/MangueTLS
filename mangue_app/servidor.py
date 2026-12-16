@@ -564,6 +564,38 @@ def criar_app(projetos=None, nuvem_inicial=None):
 
         return dict(tarefa=estado.lancar("Deteccao de fustes e DAP", trabalho))
 
+    @app.post("/api/classificar", status_code=202)
+    def classificar(_: Optional[dict] = Body(None)):
+        """Classifica os pontos do recorte (solo, tronco, raiz, outro). Roda fora da trava de leitura, com progresso, como o solo."""
+        estado.exige_livre()
+        p = estado.exige_projeto()
+        if p.sessao.xyz_n is None and not p.sessao.solo_pendente:
+            raise ErroApi(409, "Rode o solo (MDT e altura) antes de classificar os pontos.")
+
+        def trabalho(progresso):
+            res = p.sessao.classificar(progresso)
+            p.registrar("classificar", **res["contagem"])
+            return res
+
+        return dict(tarefa=estado.lancar("Classificacao dos pontos", trabalho))
+
+    @app.get("/api/classes_amostra")
+    def classes_amostra(n: int = LIMITE_AMOSTRA):
+        """Amostra dos pontos do recorte com a classe de cada um (modo classe: 1 outro, 2 solo, 3 tronco, 4 raiz). Exige POST /api/classificar antes."""
+        s = sessao()
+        cls = s.classe
+        if cls is None:
+            raise ErroApi(409, "Classifique os pontos antes (as correcoes, o recorte ou o solo mudaram desde a ultima classificacao).")
+        n = max(1, min(int(n), LIMITE_AMOSTRA))
+        idx = np.arange(len(cls)) if len(cls) <= n else _escolhe(len(cls), n)
+        return _empacota(s, s.xyz_ground[idx], cls[idx], "classe", len(cls), n)
+
+    @app.get("/api/raizes")
+    def raizes():
+        """Geometria dos rizoforos (exploratorio) dos fustes nao removidos; lista vazia em projeto sem rizoforos."""
+        s = sessao()
+        return limpa(dict(exploratorio=True, n=len(s.raizes_para_tela()), raizes=s.raizes_para_tela()))
+
     @app.get("/api/tarefa/{tid}")
     def tarefa(tid: str):
         t = estado.tarefas.get(tid)

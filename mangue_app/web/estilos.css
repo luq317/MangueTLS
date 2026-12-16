@@ -61,3 +61,9 @@ button { font: inherit; }
 #painel .camadas li { padding: 5px 0; border-bottom: 1px solid var(--borda); font-size: 13px; }
 #painel .camadas label { display: flex; gap: 8px; align-items: baseline; margin: 0; cursor: pointer; }
 #painel .camadas small { color: var(--suave); }
+
+/* passo Classes */
+#cl-tabela { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+#cl-tabela th { text-align: left; color: var(--suave); font-weight: 500; padding: 3px 4px; }
+#cl-tabela td { padding: 3px 4px; border-top: 1px solid #263038; }
+.cl-cor { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid #0006; vertical-align: middle; }

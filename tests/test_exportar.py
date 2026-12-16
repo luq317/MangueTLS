@@ -65,7 +65,8 @@ def test_exportar_gera_quatro_arquivos(projeto):
     assert len(las.points) > 1000
     ids = np.asarray(las.tree_id)
     assert (ids > 0).sum() > 100 and set(np.unique(ids[ids > 0])) <= set(csv.stem_id)
-    assert hasattr(las, "classification") and (np.asarray(las.classification) == 0).all()
+    assert hasattr(las, "classification") and set(np.unique(np.asarray(las.classification))) <= {1, 2, 3, 4}
+    assert (np.asarray(las.classification) == 3).sum() > 100
     assert not res.get("aviso_comparacao")
     # a rota de arquivos servidos nao e necessaria: o caminho vai na resposta (pasta com espaco e acento)
     assert " " in str(saida) and "ç" in str(saida)
@@ -237,3 +238,24 @@ def test_exportar_colunas_de_confianca(projeto):
     a, b = s.stems[0]["stem_id"], s.stems[1]["stem_id"]
     assert fustes.loc[a, "confianca"] == "baixa"
     assert fustes.loc[b, "chao_medido"] == "nao" and fustes.loc[b, "altura_estimada"] == "sim"
+
+
+def test_exportar_raizes_csv_ascii_e_laz_coerente(projeto):
+    import laspy
+    cli, pasta, _ = projeto
+    j = espera(cli, cli.post("/api/exportar", json={}))
+    assert j["estado"] == "concluida", j
+    res = j["resultado"]
+    csv_p = Path(res["arquivos"]["raizes_csv"])
+    assert csv_p.name == "raizes.csv"
+    csv_p.read_bytes().decode("ascii")
+    r = pd.read_csv(csv_p)
+    assert (r["exploratorio"] == "sim").all() and {"arvore_id", "n_rizoforos", "sugestao_especie"} <= set(r.columns)
+    arv = pd.read_csv(res["arquivos"]["arvores_corrigidas_csv"] if "arvores_corrigidas_csv" in res["arquivos"] else res["arquivos"]["arvores_csv"])
+    assert r["n_rizoforos"].sum() == arv["n_rizoforos"].sum()
+    las = laspy.read(res["arquivos"]["laz"])
+    cls = np.asarray(las.classification)
+    assert set(np.unique(cls)) <= {1, 2, 3, 4}
+    s = cli.app.state.estado.exige_projeto().sessao
+    assert s.classe is not None and len(s.classe) == len(cls)
+    assert (np.bincount(cls, minlength=5)[1:] == np.bincount(s.classe, minlength=5)[1:]).all()

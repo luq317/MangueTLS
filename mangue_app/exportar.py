@@ -156,7 +156,8 @@ def relatorio_html(destino, nome, df, resumo, area, comparacao, figuras, versao)
 # ---------------------------------------------------------------- exportacao
 
 def exportar(sess, pasta, nome, planilha=None, aba=None, progresso=None, classe=None):
-    """Gera os arquivos na pasta. classe: vetor de classes por ponto (Tarefa 8); None = 0 em todos os pontos.
+    """Gera os arquivos na pasta. classe: vetor de classes por ponto (1 outro, 2 solo, 3 tronco, 4 raiz); None = usa sess.classe
+    ou classifica na hora.
     Retorna dict(pasta, arquivos, n_arvores, area_m2, comparacao, avisos)."""
     progresso = progresso or (lambda f, msg="": None)
     from tls_mangue import relatorio as rel, __version__
@@ -188,17 +189,16 @@ def exportar(sess, pasta, nome, planilha=None, aba=None, progresso=None, classe=
     if comparacao:
         pd.DataFrame(comparacao)[["metrica", "campo", "app", "diferenca"]].to_csv(pasta / "comparacao_campo.csv", index=False, float_format="%.4f")
 
+    sess.tabela_raizes().to_csv(pasta / "raizes.csv", index=False, float_format="%.4f")  # exploratorio (coluna exploratorio = sim)
+
+    progresso(0.15, "Classificando os pontos (solo, tronco, raiz)")
+    if classe is None:
+        classe = sess.garantir_classe()
     progresso(0.20, "Gravando a nuvem rotulada (LAZ)")
     zn = sess.xyz_n[:, 2]
     lab = label_points(sess.xyz_n, ativas, sess.p)
     laz = pasta / "nuvem_rotulada.laz"
-    write_labeled_las(laz, sess.xyz_ground + sess.origin, lab, zn)
-    cls = np.zeros(len(lab), np.uint8) if classe is None else np.asarray(classe, np.uint8)
-    if classe is not None:
-        import laspy
-        las = laspy.read(str(laz))
-        las.classification = cls
-        las.write(str(laz))
+    write_labeled_las(laz, sess.xyz_ground + sess.origin, lab, zn, classe=np.asarray(classe, np.uint8))
     n_rot = int((lab > 0).sum())
     if n_rot == 0:
         avisos.append("Nenhum ponto da nuvem ficou ligado a uma arvore no LAZ (as arvores sao so as adicionadas na mao, sem eixo medido na nuvem).")
@@ -225,6 +225,6 @@ def exportar(sess, pasta, nome, planilha=None, aba=None, progresso=None, classe=
     progresso(1.0, "Pronto")
     return dict(pasta=str(pasta), n_arvores=len(ativas), area_m2=area, n_pontos_rotulados=n_rot, avisos=avisos,
                 comparacao=[dict(metrica=r["metrica"], campo=r["campo_txt"], app=r["app_txt"], diferenca=r["diferenca"]) for r in comparacao] if comparacao else None,
-                arquivos=dict(relatorio_pdf=str(pdf), relatorio_html=str(html_p), arvores_csv=str(pasta / "arvores_corrigidas.csv"), arvores_por_arvore_csv=str(pasta / "arvores_por_arvore.csv"),
+                arquivos=dict(relatorio_pdf=str(pdf), relatorio_html=str(html_p), arvores_csv=str(pasta / "arvores_corrigidas.csv"), arvores_por_arvore_csv=str(pasta / "arvores_por_arvore.csv"), raizes_csv=str(pasta / "raizes.csv"),
                               resumo_csv=str(pasta / "resumo_parcela.csv"), laz=str(laz), correcoes_json=str(pasta / "correcoes.json"),
                               **({"comparacao_csv": str(pasta / "comparacao_campo.csv")} if comparacao else {})))

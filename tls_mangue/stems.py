@@ -276,8 +276,9 @@ def _axis(ch):
     return bx, by
 
 
-def filter_chains(chains, p):
-    """Remove cadeias curtas, muito inclinadas e raizes-escora (cadeias finas que encostam em um tronco mais grosso)."""
+def filter_chains(chains, p, roots_out=None):
+    """Remove cadeias curtas, muito inclinadas e raizes-escora (cadeias finas que encostam em um tronco mais grosso),
+    duplicatas coincidentes e, por fim, gemeos paralelos (ver _drop_twins, controlado por p.twin_radius)."""
     keep = []
     for ch in chains:
         n = len(ch["z"])
@@ -295,13 +296,67 @@ def filter_chains(chains, p):
     for a in keep:
         if not _is_root(a, keep, p):
             out.append(a)
+        elif roots_out is not None:
+            roots_out.append(a)
     # duplicatas: cadeias que coincidem em alguma fatia comum sao o mesmo fuste (ex.: raiz que se funde ao tronco)
     out.sort(key=lambda c: -len(c["z"]))
     final = []
     for c in out:
         if not any(_coincide(c, f, p) for f in final):
             final.append(c)
-    return final
+    return _drop_twins(final, p)
+
+
+# guardas do gemeo: razao minima de raios, inclinacao (graus) abaixo da qual o azimute e ruido, tolerancia de azimute (graus)
+_TWIN_RATIO, _TWIN_VERT, _TWIN_AZ = 0.75, 15.0, 30.0
+_TWIN_VARIA = 0.10   # m. Variacao maxima da distancia entre os eixos de 0,5 a 2,0 m (paralelismo)
+
+
+def _drop_twins(chains, p):
+    """Gemeos paralelos: duas cadeias com eixos a twin_radius ou menos (MEDIANA da distancia horizontal entre os
+    eixos ajustados, amostrada de 0,5 a 2,0 m de altura a cada 0,25 m), que se mantem PARALELOS (essa distancia varia
+    no maximo 0,10 m entre 0,5 e 2,0 m; um garfo em V, que se abre, nao e gemeo), de DAP parecido (razao de r_med
+    >= 0,75) e com a mesma inclinacao (azimutes de inclinacao dentro de 30 graus, ou ambas com inclinacao < 15 graus,
+    onde o azimute e ruido) sao um so tronco medido duas vezes. Descarta a MAIS inclinada (empate de inclinacao
+    < 0,1 grau: a de pior ajuste, depois a de menos fatias). Pares tratados do mais proximo ao mais distante.
+    A cadeia descartada nao e raiz: some sem ir para roots_out. twin_radius = 0 desliga.
+    Candidatos por cKDTree sobre a posicao do eixo a 1,3 m (raio twin_radius + _TWIN_VARIA + folga): o teste exato
+    abaixo decide, entao o resultado nao depende da arvore."""
+    R = p.twin_radius
+    if R <= 0 or len(chains) < 2:
+        return chains
+    from scipy.spatial import cKDTree
+    ax = [_axis(c) for c in chains]
+    zs = np.arange(0.5, 2.0 + 1e-9, 0.25)
+    X = np.array([[np.polyval(bx, 1.3), np.polyval(by, 1.3)] for bx, by in ax])
+    pairs = []
+    for i, j in sorted(cKDTree(X).query_pairs(R + _TWIN_VARIA + 0.05)):
+        a, b = chains[i], chains[j]
+        lo, hi = sorted((a["r_med"], b["r_med"]))
+        if lo < _TWIN_RATIO * hi:
+            continue
+        (bxa, bya), (bxb, byb) = ax[i], ax[j]
+        dz = np.hypot(np.polyval(bxa, zs) - np.polyval(bxb, zs), np.polyval(bya, zs) - np.polyval(byb, zs))
+        if float(np.median(dz)) > R or float(dz.max() - dz.min()) > _TWIN_VARIA:
+            continue
+        if not (a["lean_deg"] < _TWIN_VERT and b["lean_deg"] < _TWIN_VERT):
+            da = math.atan2(bya[0], bxa[0]); db = math.atan2(byb[0], bxb[0])
+            dif = abs(math.degrees((da - db + math.pi) % (2 * math.pi) - math.pi))
+            if dif > _TWIN_AZ:
+                continue
+        pairs.append((float(np.median(dz)), i, j))
+    drop = set()
+    for d, i, j in sorted(pairs):
+        if i in drop or j in drop:
+            continue
+        a, b = chains[i], chains[j]
+        if abs(a["lean_deg"] - b["lean_deg"]) >= 0.1:
+            worse = i if a["lean_deg"] > b["lean_deg"] else j
+        else:
+            qa = (float(np.mean(a["rmse"])), -len(a["z"])); qb = (float(np.mean(b["rmse"])), -len(b["z"]))
+            worse = i if qa > qb else j
+        drop.add(worse)
+    return [c for k, c in enumerate(chains) if k not in drop]
 
 
 def _is_root(a, others, p):
@@ -636,12 +691,19 @@ def detect_stems(xyz_n, p, seed=0, dtm=None, chao=None):
     """Pipeline completo de fustes. xyz_n: (N,3) com z = altura acima do solo."""
     chains = build_chains(xyz_n, p, seed)
     n_raw = len(chains)
-    chains = filter_chains(chains, p)
+    roots = []
+    chains = filter_chains(chains, p, roots_out=roots)
     stems = [measure_stem(c, xyz_n, p, dtm=dtm, chao=chao) for c in chains]
     stems.sort(key=lambda s: (s["x"], s["y"]))
     for i, s in enumerate(stems, 1):
         s["stem_id"] = i
-    return stems, {"chains_raw": n_raw, "stems": len(stems)}
+    from .raizes import atribuir, detectar_rizoforos
+    dup = {}
+    roots = roots + detectar_rizoforos(xyz_n, stems, p, seed=seed, existentes=roots, info=dup)
+    n_sem = atribuir(roots, stems, p)
+    return stems, {"chains_raw": n_raw, "stems": len(stems), "raizes_sem_arvore": n_sem,
+                   "rizoforos": len(roots),
+                   "rizoforos_duplicados": dup.get("duplicadas_com_existentes", 0)}
 
 
 def label_points(xyz_n, stems, p):

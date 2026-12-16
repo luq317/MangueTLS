@@ -2,6 +2,7 @@
 // laço para selecionar várias, espécie e condição, remedir o DAP numa altura, adicionar árvore clicando no tronco,
 // remover e restaurar, desfazer e os indicadores de qualidade por árvore (arco coberto, erro do círculo, sinalizador de raiz).
 // Cada correção vai para o correcoes.json do projeto, com data e usuário (nome livre, opcional).
+import { COR_RAIZ_3D, segmentosRizoforo, pontosRizoforo, indiceTopo } from "./classes_logica.js";
 const ESPECIES = ["?", "Rh", "Av", "Lg"];
 const CONDICOES = [["v", "viva"], ["m", "morta"], ["?", "sem classe"]];
 const COLUNAS = [
@@ -17,6 +18,9 @@ const COLUNAS = [
   ["confianca", "Conf.", "Confiança da medida. \"baixa\" (!): poucos pontos no tronco (LOW_DENSITY) ou medida marcada para revisão (REVIEW). Confira na vista 3D."],
   ["chao_medido", "Chão", "Chão medido? \"não\": sob a base da árvore o solo só foi interpolado (GROUND_UNMEASURED); a altura pode estar errada."],
   ["altura_estimada", "Alt. est.", "Altura estimada? \"sim\": o tronco não foi seguido até o topo e a altura veio da copa (HEIGHT_ESTIMATED)."],
+  ["n_rizoforos", "Riz.", "Número de rizóforos (raízes-escora) ligados a este fuste. Exploratório."],
+  ["rizoforo_vol_m3", "Vol. riz.", "Volume estimado dos rizóforos, em m³. Exploratório, não use como resultado."],
+  ["sugestao_especie", "Sug.", "Sugestão de espécie: \"Rh?\" = indício fraco de Rhizophora (exploratório), por haver muitos rizóforos ligados à árvore. Clique na etiqueta para aplicar Rh a todos os fustes da árvore."],
 ];
 const PADRAO_ASC = new Set(["arc_deg", "stem_id", "sp", "cond", "chao_medido"]);   // colunas em que o primeiro clique ordena do menor para o maior
 const LIM_ARCO = 180, LIM_ERRO = 1.5;
@@ -35,6 +39,8 @@ const ESTILO = `
 #arv-tabela td.ruim { color: var(--aviso); font-weight: 600; }
 #arv-tabela td.raiz { color: #40c8e8; font-weight: 700; }
 #arv-tabela td.baixa { color: #ffa000; font-weight: 700; }
+#arv-tabela .sug-rh { color: #e0a070; border: 1px solid #9a3d0c; border-radius: 3px; padding: 0 4px; cursor: pointer; font-weight: 700; }
+#arv-tabela .sug-rh:hover { background: #9a3d0c; color: #fff; }
 .arv-grupo { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 8px; }
 .arv-grupo .rot { color: var(--suave); font-size: 12px; min-width: 70px; }
 .arv-grupo button { padding: 3px 9px !important; }
@@ -62,6 +68,8 @@ export async function monta(ctx) {
   let modo = null;                // null | "laco" | "adicionar"
   let ocupado = false;
   let grupo = null;               // THREE.LineSegments com os fustes desenhados
+  let grupoRaizes = null;         // rizóforos (exploratório)
+  let raizes = [];                // /api/raizes: [{stem_id, arvore_id, geom}]
 
   painel.innerHTML = `
     <div class="arv-grupo" style="margin-top:0">
@@ -89,8 +97,10 @@ export async function monta(ctx) {
       <button id="arv-add" title="Clique no tronco na vista 3D (use a faixa de altura para ver os troncos)">Clicar no tronco</button></div>
     <div id="arv-dica" class="nota"></div>
     <div id="arv-tabela-caixa"><table id="arv-tabela"><thead></thead><tbody></tbody></table></div>
+    <div class="arv-grupo"><label style="margin:0;display:inline"><input type="checkbox" id="arv-raizes" checked> Mostrar raízes</label>
+      <span class="nota" style="margin:0">exploratório</span></div>
     <div id="arv-resumo" class="nota"></div>
-    <div id="arv-legenda" class="nota"><b style="color:#ffa000">Laranja</b> na vista 3D e <b style="color:#ffa000">! baixa</b> na tabela: medida de baixa confiança (poucos pontos no tronco ou marcada para revisão); confira. <b>Chão não</b>: o solo sob a árvore foi só interpolado, não medido. <b>Alt. est. sim</b>: a altura veio da copa, não do tronco seguido até o topo. <b style="color:#40c8e8">R</b>: DAP medido acima de raízes-escora.</div>
+    <div id="arv-legenda" class="nota"><b style="color:#ffa000">Laranja</b> na vista 3D e <b style="color:#ffa000">! baixa</b> na tabela: medida de baixa confiança (poucos pontos no tronco ou marcada para revisão); confira. <b>Chão não</b>: o solo sob a árvore foi só interpolado, não medido. <b>Alt. est. sim</b>: a altura veio da copa, não do tronco seguido até o topo. <b style="color:#40c8e8">R</b>: DAP medido acima de raízes-escora. <b style="color:#9a3d0c">Marrom escuro</b>: rizóforos (raízes-escora) ligados ao tronco; <b>Rh?</b>: indício fraco de Rhizophora (muitos rizóforos), clique para aplicar Rh à árvore. <b>Raízes: exploratório, não use como resultado.</b></div>
     <button id="arv-seguir" class="principal">Ir para o passo 6: Relatório</button>`;
   const q = (s) => painel.querySelector(s);
   const usuario = q("#arv-user");
@@ -125,15 +135,23 @@ export async function monta(ctx) {
   async function recarrega(manterSel = true) {
     let url = "/api/arvores";
     if (ordem.col) url += `?ordenar=${ordem.col}&ordem=${ordem.dir}`;
-    const j = await pede("GET", url);
+    let j;
+    try { j = await pede("GET", url); }
+    catch (e) {
+      if (e.codigo !== 422 || !ordem.col) throw e;   // coluna não ordenável: volta à ordem natural e recarrega, para não travar as próximas leituras
+      ordem = { col: null, dir: "asc" };
+      j = await pede("GET", "/api/arvores");
+    }
     rev = j.rev;
     desatualizadas = j.desatualizadas;
     lista = j.arvores;
     estado.arvores = lista;
+    try { raizes = (await pede("GET", "/api/raizes")).raizes || []; } catch (e) { raizes = []; }   // projeto antigo ou sem rizóforos: lista vazia
     if (manterSel) { for (const id of [...sel]) if (!lista.some((a) => a.stem_id === id)) sel.delete(id); } else sel.clear();
     banner(j.aviso);
     desenhaTabela();
     desenha3d();
+    desenhaRaizes();
     resumo();
   }
 
@@ -184,8 +202,17 @@ export async function monta(ctx) {
         `<td class="${a.raiz ? "raiz" : ""}">${a.raiz ? "R" : ""}</td><td>${num(a.quality, 2)}</td>` +
         `<td class="${a.confianca === "baixa" ? "baixa" : ""}">${a.confianca === "baixa" ? "! baixa" : ""}</td>` +
         `<td class="${a.chao_medido === "nao" ? "baixa" : ""}">${a.chao_medido === "nao" ? "não" : ""}</td>` +
-        `<td class="${a.altura_estimada === "sim" ? "baixa" : ""}">${a.altura_estimada === "sim" ? "sim" : ""}</td></tr>`;
+        `<td class="${a.altura_estimada === "sim" ? "baixa" : ""}">${a.altura_estimada === "sim" ? "sim" : ""}</td>` +
+        `<td>${a.n_rizoforos ? a.n_rizoforos : ""}</td><td>${a.rizoforo_vol_m3 ? num(a.rizoforo_vol_m3, 3) : ""}</td>` +
+        `<td>${a.sugestao_especie && a.sp !== "Rh" ? `<span class="sug-rh" data-sug="${a.stem_id}" title="Clique para aplicar Rh a todos os fustes desta árvore (sugestão exploratória: muitos rizóforos)">${a.sugestao_especie}</span>` : ""}</td></tr>`;
     }).join("");
+    tb.querySelectorAll(".sug-rh").forEach((sp) => sp.addEventListener("click", (ev) => {
+      ev.stopPropagation();   // não seleciona a linha: só aplica a sugestão pelo mesmo caminho dos botões de espécie
+      const id = parseInt(sp.dataset.sug, 10);
+      const alvo = lista.find((a) => a.stem_id === id);
+      const ids = alvo ? lista.filter((a) => !a.deleted && a.arvore_id === alvo.arvore_id).map((a) => a.stem_id) : [id];
+      opera(() => pede("PATCH", "/api/arvores", { ids: ids.length ? ids : [id], sp: "Rh" }), `Espécie Rh aplicada à árvore de ${ids.length || 1} fuste(s) (sugestão exploratória).`);
+    }));
     tb.querySelectorAll("tr").forEach((tr) => tr.addEventListener("click", (ev) => {
       const id = parseInt(tr.dataset.id, 10);
       seleciona(id, ev.shiftKey || ev.ctrlKey || ev.metaKey);
@@ -304,6 +331,57 @@ export async function monta(ctx) {
     grupo = null;
     if (cena && cena.pedeQuadro) cena.pedeQuadro();
   }
+
+  // Rizóforos: tubos finos marrom-escuros (cor própria, diferente do laranja de baixa confiança) e um fio até o eixo do fuste.
+  // geom.z é altura acima do chão; na cena soma-se a cota do chão sob o fuste (z_chao). Exploratório.
+  function desenhaRaizes() {
+    tiraRaizes();
+    if (!T || !cena || !cena.objetos3d || !q("#arv-raizes").checked || !raizes.length) return;
+    const porId = new Map(lista.map((a) => [a.stem_id, a]));
+    const pos = [], tubos = [];
+    for (const rz of raizes) {
+      const a = porId.get(rz.stem_id);
+      if (!a || !rz.geom || !rz.geom.z || !rz.geom.z.length) continue;
+      const zc = zBase(a);
+      for (const sg of segmentosRizoforo(rz.geom, zc)) tubos.push(sg);
+      const pts = pontosRizoforo(rz.geom, zc), k = indiceTopo(rz.geom), t = pts[k];
+      const bs = base(a), ex = eixo(a), dz = (t[2] - bs[2]) / ex[2];
+      pos.push(...t, bs[0] + dz * ex[0], bs[1] + dz * ex[1], bs[2] + dz * ex[2]);   // liga o topo do rizóforo ao eixo da árvore
+    }
+    grupoRaizes = new T.Group();
+    grupoRaizes.name = "raizes";
+    if (pos.length) {
+      const g = new T.BufferGeometry();
+      g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+      const lig = new T.LineSegments(g, new T.LineBasicMaterial({ color: COR_RAIZ_3D, depthTest: false, transparent: true, opacity: 0.6 }));
+      lig.renderOrder = 9; lig.frustumCulled = false;
+      grupoRaizes.add(lig);
+    }
+    if (tubos.length) {
+      const cil = new T.CylinderGeometry(1, 1, 1, 6, 1, true);
+      cil.rotateX(Math.PI / 2); cil.translate(0, 0, 0.5);   // aponta para +z, de 0 a 1
+      const inst = new T.InstancedMesh(cil, new T.MeshBasicMaterial({ color: COR_RAIZ_3D, depthTest: false, transparent: true, opacity: 0.9 }), tubos.length);
+      const m4 = new T.Matrix4(), qt = new T.Quaternion(), z0 = new T.Vector3(0, 0, 1);
+      tubos.forEach((sg, i) => {
+        const a = new T.Vector3(...sg.a), d = new T.Vector3(...sg.b).sub(a), L = d.length();
+        if (L < 1e-6) { m4.makeScale(0, 0, 0); } else { qt.setFromUnitVectors(z0, d.normalize()); m4.compose(a, qt, new T.Vector3(sg.r, sg.r, L)); }
+        inst.setMatrixAt(i, m4);
+      });
+      inst.renderOrder = 9; inst.frustumCulled = false;
+      grupoRaizes.add(inst);
+    }
+    cena.objetos3d.add(grupoRaizes);
+    cena.pedeQuadro();
+  }
+  function tiraRaizes() {
+    if (grupoRaizes && cena && cena.objetos3d) {
+      cena.objetos3d.remove(grupoRaizes);
+      grupoRaizes.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); if (o.isInstancedMesh) o.dispose(); });
+    }
+    grupoRaizes = null;
+    if (cena && cena.pedeQuadro) cena.pedeQuadro();
+  }
+  q("#arv-raizes").addEventListener("change", desenhaRaizes);
 
   function centraliza(id) {
     const a = lista.find((x) => x.stem_id === id);
@@ -530,6 +608,7 @@ export async function monta(ctx) {
     if (canvas) { canvas.removeEventListener("pointerdown", aoBaixar); canvas.removeEventListener("pointerup", aoSoltar); }
     ligaLaco(false);
     tira3d();
+    tiraRaizes();
     estilo.remove();
     if (lateral) lateral.style.width = larguraAntes;
   };

@@ -39,6 +39,17 @@ Regras novas de medição (pacotes 2 e 3):
 - A detecção usa o recorte mais 2 m de margem, mas só entram árvores com o centro dentro do recorte. Isso é decidido por tronco: uma árvore de vários troncos na borda pode perder um tronco que fica fora do recorte (confira no passo de revisão). Árvores na borda perdem menos pontos.
 - A altura é medida a partir do chão sob a base de cada árvore. O rastreio do tronco aceita lacunas de até 0,6 m (`height_gap`). Lacunas de 1,5 m e a estimativa pela copa existem como opção, mas pioraram o erro de altura contra o hipsômetro nos dados reais (RMSE de 1,9 para 3,1 m) e não são o padrão.
 
+## Raízes (rizóforos), classes e "Rh?" (pacote 4, exploratório)
+
+**Tudo sobre raízes é exploratório. Não use como resultado.** O volume de rizóforos (de 0 a 4 m de altura) **não foi validado contra medida de campo**.
+
+- **O detector acha muitos rizóforos em arco, mas parte das cadeias é ruído** (pneumatóforos, galhos baixos). **Ainda há raízes visíveis que ele não captura** ou que ficam ligadas ao tronco de uma árvore vizinha. Só entram rizóforos que formam uma cadeia de pelo menos 3 fatias; raízes curtas ou finas ficam de fora. Por isso as colunas de raiz e `vol_0a4m_m3` em `raizes.csv` (coluna `exploratorio` = `sim`) valem como ordem de grandeza, não como medida.
+- **"Rh?" é só um indício fraco.** A tela sugere "Rh?" quando a árvore tem 3 ou mais rizóforos (`root_suggest_min`). Nas 5 parcelas, com 167 árvores pareadas com o campo, com limiar 3 só 13,8% das *Rhizophora* recebem "Rh?" (a maioria não recebe), e 4,5% das *Avicennia*/*Laguncularia* recebem sem ser *Rhizophora* (falso alarme). A sugestão **nunca muda a espécie sozinha**: você precisa clicar na etiqueta para aplicar. Para desligar, use `root_suggest_min = 0`. Os números estão em [Validação dos pacotes](VALIDACAO_PACOTES.md).
+- **Árvores cortadas pelo recorte:** as raízes de um tronco que o polígono cortou são descartadas.
+- **A classificação dos pontos (passo 4) perde a validade** quando você muda o recorte, o solo ou as árvores. Classifique de novo.
+- **Os troncos detectados não mudaram** em relação à versão 0.4.0b2 (mesmo DAP, altura e contagens).
+- **Classes do arquivo exportado** (campo de classificação do LAZ): códigos próprios do MangueTLS, **não** são os da ASPRS: 1 outro, 2 solo, 3 tronco, 4 raiz. A classe 4 também é exploratória.
+
 ## Onde o programa ainda não foi testado
 
 - **Só manguezal baixo de franja em Guaratiba.** Em outras florestas (por exemplo, no Pará), os parâmetros podem não servir. Confira as primeiras parcelas com cuidado.
@@ -47,10 +58,11 @@ Regras novas de medição (pacotes 2 e 3):
 
 ## O que ainda não existe
 
-- **Passo 4 (classes)**: a separação de solo, folhas, troncos e raízes está em construção. Na nuvem exportada, a classe fica 0.
 - **Espécie e condição (viva ou morta)** são marcadas à mão. A cor e a intensidade do arquivo aparecem na vista (*Cor real* e *Intensidade*), mas não entram em nenhum cálculo. Se o arquivo não tem cor ou intensidade, o botão fica desligado.
-- **Volume de raízes e pneumatóforos**: segue exploratório. Não use o volume de raiz como resultado.
+- **Pneumatóforos**: não são medidos. O volume de raízes é exploratório (veja a seção sobre raízes acima).
 - **Árvores com vários troncos**: fustes a menos de 0,5 m na base são agrupados em uma árvore (coluna `arvore_id`). A planilha `arvores_por_arvore.csv` tem uma linha por árvore (DAPs dos fustes em `dbhs_cm`, DAP equivalente e área basal somada). Fustes mais afastados contam como árvores separadas; confira o agrupamento no passo 5. O DAP médio da parcela ainda usa o fuste de área basal média.
+- **Fustes gêmeos paralelos**: dois fustes de DAP parecido (razão de raios >= 0,75), com eixos a até 0,30 m (mediana de 0,5 a 2 m de altura), que se mantêm paralelos (a distância varia no máximo 0,10 m nessa faixa) e com a mesma inclinação (azimutes até 30 graus de diferença, ou os dois com inclinação < 15 graus), são tratados como um tronco medido duas vezes e fica só o menos inclinado. Garfos que se abrem em V não entram. Um par genuíno de troncos paralelos mais próximo que 0,30 m pode ser fundido em um só; use `twin_radius = 0` para desligar. Os pontos do gêmeo descartado viram classe 1 ("outro") e `tree_id` -1 no LAZ.
+- **Raízes de fustes cortados pelo polígono**: as raízes (rizóforos) de fustes recortados pelo polígono da parcela são descartadas sem aviso.
 - **Mac com processador Intel e Linux**: não há instalador. Use o [código-fonte](DESENVOLVIMENTO.md).
 - **Instaladores sem assinatura digital**: o Windows e o Mac mostram um aviso de segurança na primeira vez (veja o [Manual](MANUAL.md#1-instalar)).
 

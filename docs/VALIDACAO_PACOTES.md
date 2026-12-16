@@ -149,3 +149,121 @@ Alturas com 0,6 m (272 fustes): média 8,17 m, mediana 9,07 m, p10 3,20 m, p90 1
 `height_gap` sem sobrescrita (0,6, igual ao `params_v3`); `ground_regional_tol 0,6` vem do padrão) e `tests/test_regressao_app_real.py` (app, `Params` padrão)
 foram recongelados com o cenário "depois". No app, por parcela (recall / RMSE): H2 0,8077 / 2,205; I2 0,6400 / 3,889;
 F3 0,9565 / 3,624; F2_2023 0,8919 / 4,511; F2_2024 0,8400 / 2,866.
+
+## Pacote 4: rizóforos e sugestão de espécie (exploratório)
+
+Validação com as 5 parcelas da bancada (`scripts/validar_raizes.py`; motor com `params_v3` + `root_margin 0,30`,
+`max_lean_deg 40`, `tilt_min_deg 10`, igual à regressão do motor; `root_assign_dist 1,0`, `root_suggest_min 3`).
+Os fustes, as medidas e as contagens de troncos ficam idênticos aos da `main` (testes de regressão com dados reais
+passam sem recongelar números). Só números agregados; nenhuma coordenada nem lista por árvore.
+
+Rizóforos capturados por parcela (cadeias que o motor descarta como raiz-escora e agora guarda):
+
+| Parcela | Fustes no polígono | Árvores | Rizóforos capturados | Em árvores do polígono | `raizes_sem_arvore` | Árvores com 3 ou mais |
+|---|---|---|---|---|---|---|
+| H2 | 29 | 24 | 2 | 1 | 0 | 0 |
+| I2 | 32 | 23 | 2 | 1 | 0 | 0 |
+| F3 | 73 | 53 | 6 | 6 | 0 | 0 |
+| F2_2023 | 91 | 81 | 15 | 15 | 0 | 0 |
+| F2_2024 | 47 | 46 | 1 | 0 | 0 | 0 |
+| **Total** | 272 | 227 | **26** | 23 | 0 | **0** |
+
+Sugestão "Rh?" contra a espécie da planilha de campo (167 árvores pareadas: 123 Rhizophora, 44 Avicennia/Laguncularia),
+por limiar `root_suggest_min` (mesmas detecções, só recontado):
+
+| Limiar | Rhizophora com "Rh?" (acerto) | Avicennia/Laguncularia com "Rh?" (falso alarme) |
+|---|---|---|
+| 1 | 8 / 123 (6,5%) | 3 / 44 (6,8%) |
+| 2 | 0 / 123 (0%) | 2 / 44 (4,5%) |
+| **3 (padrão)** | **0 / 123 (0%)** | **0 / 44 (0%)** |
+| 4 | 0 / 123 (0%) | 0 / 44 (0%) |
+| 5 | 0 / 123 (0%) | 0 / 44 (0%) |
+
+`n_rizoforos` por árvore pareada: Rhizophora mediana 0, p90 0, média 0,07, máximo 1; Avicennia/Laguncularia mediana 0,
+p90 0, média 0,11, máximo 2.
+
+Conclusão: com a captura atual (cadeias que passam pelos filtros de tamanho mínimo e inclinação máxima do motor e
+que o `_is_root` descarta), há poucos rizóforos por parcela e a sugestão "Rh?" nunca dispara com o limiar 3; com limiar 1
+o sinal não separa as espécies (acerto 6,5% contra falso alarme 6,8%). A conferência visual (`scripts/ver_raizes.py`) confirma: na nuvem de São Caetano (SCO1, recorte 15 x 15 m) há raízes-escora
+em arco bem visíveis e só 1 virou rizóforo na árvore com mais rizóforos; em I2 o único rizóforo da árvore escolhida é uma
+cadeia quase vertical (de 0,75 a 3,5 m) paralela ao tronco, mais parecida com um galho ou fuste fino do que com raiz-escora.
+Ou seja, a captura é escassa e ainda mistura objetos que não são raiz; o gargalo é a captura, não o limiar. Trocar o limiar não resolve; seria preciso capturar as raízes em arco (inclinação e curvatura) antes de a sugestão
+servir. Por enquanto "Rh?" fica como indício raro e exploratório.
+
+### Detector próprio de rizóforos em arco (Tarefa 6)
+
+A captura acima era escassa porque as raízes-escora em arco não formam as cadeias de fatias que o detector de fustes
+exige. Foi acrescentado `raizes.detectar_rizoforos`, separado e sem alterar os fustes: região em torno de cada fuste
+(0,3 a 3 m de altura, até 2,5 m de distância horizontal, cada ponto no fuste de eixo mais próximo, via `cKDTree`),
+fatias finas, círculos de raio até 0,10 m e arco mínimo de 60 graus, ligação entre fatias com portão de posição prevista,
+e filtros: pelo menos 3 fatias, base a até 1,3 m do chão e topo mais perto do eixo do fuste que a base (convergente).
+`detect_stems` atribui a união (cadeias de `roots_out` + as novas, sem duplicatas: a comparação interpola a posição horizontal na faixa de altura comum, pois as grades de z diferem; 6 novas coincidiam com cadeias de `roots_out` nas 5 parcelas). Ajustes em relação ao projeto
+original, feitos pelos dados: fatias de 0,06 m a partir de 0,3 m (`rizo_slice_thickness`, `rizo_slice_min`), mínimo de 6
+inliers e raio mínimo de 8 mm (raiz fina tem poucos pontos), convergência mínima 0,04 m (0,10 m descartava raízes reais)
+e base até 1,3 m. Os fustes seguem idênticos (teste com e sem o detector) e os testes de regressão com dados reais
+passam sem recongelar números. Nuvem de 6 a 7 milhões de pontos com cerca de 90 fustes: o detector leva 5 a 8 s.
+
+| Parcela | Rizóforos capturados (antes → depois) | Árvores com 3 ou mais (antes → depois) |
+|---|---|---|
+| H2 | 2 → 25 | 0 → 0 |
+| I2 | 2 → 44 | 0 → 5 |
+| F3 | 6 → 77 | 0 → 9 |
+| F2_2023 | 15 → 112 | 0 → 14 |
+| F2_2024 | 1 → 23 | 0 → 2 |
+| **Total** | 26 → **281** (sem árvore: 18) | 0 → **30** |
+
+Limiar da sugestão "Rh?" (167 árvores pareadas, total das 5 parcelas):
+
+| Limiar | Rhizophora com "Rh?" (acerto) | Avicennia/Laguncularia com "Rh?" (falso alarme) |
+|---|---|---|
+| 1 | 67 / 123 (54,5%) | 21 / 44 (47,7%) |
+| 2 | 33 / 123 (26,8%) | 9 / 44 (20,5%) |
+| **3 (padrão)** | **17 / 123 (13,8%)** | **2 / 44 (4,5%)** |
+| 4 | 4 / 123 (3,3%) | 2 / 44 (4,5%) |
+| 5 | 2 / 123 (1,6%) | 0 / 44 (0%) |
+
+`n_rizoforos` por árvore pareada: Rhizophora mediana 1, p90 3, média 1,00, máximo 5; Avicennia/Laguncularia mediana 0,
+p90 2, média 0,77, máximo 4.
+
+Escolha: `root_suggest_min = 3` (maior acerto com falso alarme abaixo de 10%); `root_suggest_min = 0` desliga a sugestão. Conclusão honesta: a captura subiu cerca de
+dez vezes, mas o sinal é fraco. Mesmo no melhor limiar só 14% das Rhizophora recebem "Rh?", e a mediana de rizóforos
+por árvore (1 contra 0) mal separa as espécies; parte das cadeias novas é ruído (pneumatóforos, galhos baixos e raízes de
+árvores vizinhas atribuídas ao fuste mais próximo). Nas imagens, a árvore com mais rizóforos de SCO1 passou de 1 para 7
+e várias seguem raízes em arco visíveis; ainda há raízes visíveis sem captura. "Rh?" continua sendo indício exploratório,
+não classificação de espécie.
+
+## Gêmeos paralelos (twin_radius)
+
+Diagnóstico: em F3, 14 dos 20 fustes extras eram "gêmeos paralelos" (dois fustes com eixos a 0,15 a 0,30 m, DAP quase igual, mesma direção, de 0,5 a cerca de 4 m de altura), que `_coincide` (`merge_radius` 0,12 m) não funde. A planilha de campo tem um tronco por indivíduo, mas o app mostrava vários DAP por árvore.
+
+Regra (`filter_chains`, última etapa, `twin_radius = 0,30 m`; 0 desliga). Duas cadeias formam um par gêmeo quando, nos eixos ajustados amostrados de 0,5 a 2,0 m de altura (passo 0,25 m):
+
+- a mediana da distância horizontal entre os eixos é <= `twin_radius`;
+- os eixos se mantêm paralelos: a distância varia no máximo 0,10 m nessa faixa (um garfo em V, que se abre, não é gêmeo);
+- a razão dos raios medianos é >= 0,75;
+- a inclinação é a mesma: azimutes de inclinação até 30 graus de diferença, ou as duas com inclinação < 15 graus (onde o azimute é ruído).
+
+Descarta-se a mais inclinada (empate: pior ajuste, depois menos fatias); a cadeia descartada não vira rizóforo. Acima de 0,30 m o recall cai; por isso o limite fica em 0,30. Os limiares vieram dos dados reais: a razão 0,6 descartava um tronco real na I2 do app (16 para 15 pareadas), e o teste de paralelismo (distância mediana em vez do mínimo, variação <= 0,10 m) deixa de fundir garfos em V com bases próximas, ao custo de 6 gêmeos a mais que ficam (254 em vez de 248 fustes), sem perder nenhuma árvore pareada.
+
+Cinco parcelas (params_v3 + sobrescritas, semente 0, `scripts/validar_pacotes.py`), antes (`twin_radius = 0`) e depois:
+
+| Métrica | Antes | Depois |
+|---|---|---|
+| Fustes (5 parcelas) | 272 | 254 |
+| Recall (pareadas / vivas) | 0,864 (159/184) | 0,864 (159/184) |
+| Falsos positivos | 99 | 81 |
+| Precisão | 0,636 | 0,681 |
+| RMSE do DAP (cm, 128 pares) | 5,335 | 5,327 |
+| Fustes por parcela (H2, I2, F3, F2_2023, F2_2024) | 29, 32, 73, 91, 47 | 29, 32, 56, 90, 47 |
+| F3: fustes / árvores / árvores com 2+ fustes | 73 / 53 / 19 | 56 / 52 / 4 |
+
+Números congelados que mudaram nos testes de regressão com dados reais (antes -> depois; recall e pareadas não mudam em nenhuma parcela, RMSE não sobe):
+
+| Teste | Número | Antes | Depois |
+|---|---|---|---|
+| leitor canônico, F3 | RMSE do DAP (cm) | 3,573 | 3,555 |
+| app, F3 | RMSE do DAP (cm) | 3,62395 | 3,58903 |
+| app, F3 | falsos positivos | 24 | 7 |
+| app, I2 | falsos positivos | 8 | 7 |
+
+Ressalva: um par genuíno de troncos paralelos a menos de 0,30 m, de DAP parecido, pode ser fundido em um só (veja LIMITACOES.md). Resta F2_2023 com 54 falsos positivos, que não são gêmeos.

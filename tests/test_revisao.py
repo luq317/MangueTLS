@@ -380,6 +380,12 @@ def test_indicadores_qualidade(cli):
         ordem = "desc" if rev else "asc"
         v = [a[chave] for a in arvores(cli, ordenar=chave, ordem=ordem) if a[chave] is not None]
         assert v == sorted(v, reverse=rev), chave
+    # colunas de rizoforo (clicaveis na tela) tambem ordenam, sem erro
+    for chave in ("n_rizoforos", "rizoforo_vol_m3", "sugestao_especie"):
+        for ordem in ("asc", "desc"):
+            r = cli.get("/api/arvores", params=dict(ordenar=chave, ordem=ordem))
+            assert r.status_code == 200, (chave, r.text)
+            assert len(r.json()["arvores"]) == len(arv)
     # raiz: sinalizador primeiro quando se ordena por ele
     r = arvores(cli, ordenar="raiz", ordem="desc")
     flags = [a["raiz"] for a in r]
@@ -565,3 +571,198 @@ def test_tabela_marcas_ascii():
             assert str(col).isascii()
         for v in arq.select_dtypes(include=["object", "str"]).to_numpy().ravel():
             assert str(v).isascii(), v
+
+
+# ---------------------------------------------------------------- Pacote 4: raizes e classes na sessao
+
+COLS_RAIZ = ["n_rizoforos", "n_rizoforos_05m", "rizoforo_diam_med_cm", "rizoforo_diam_max_cm", "rizoforo_alt_max_m", "rizoforo_vol_m3"]
+
+
+def _sess(cli):
+    return cli.app.state.estado.exige_projeto().sessao
+
+
+def _com_raiz(s):
+    return [x for x in s.stems if x.get("_rizoforos")]
+
+
+def test_deteccao_grava_rizoforos_e_tabela_tem_colunas(cli):
+    s = _sess(cli)
+    assert all("_rizoforos" in x for x in s.stems)
+    assert _com_raiz(s), "a parcela sintetica tem rizoforos"
+    t = s.tabela()
+    assert set(COLS_RAIZ) <= set(t.columns) and "sugestao_especie" in t.columns
+    assert t["n_rizoforos"].sum() == sum(len(x["_rizoforos"]) for x in s.stems)
+    assert (t["sugestao_especie"] == "").all() or set(t["sugestao_especie"]) <= {"", "Rh?"}
+    r = cli.get("/api/arvores").json()["arvores"]
+    assert set(COLS_RAIZ) <= set(r[0]) and "_rizoforos" not in r[0]
+
+
+def test_sugestao_rh_so_com_especie_desconhecida_e_3_rizoforos(cli):
+    s = _sess(cli)
+    a, b = s.stems[0], s.stems[1]
+    g = {"z": [0.5, 1.0], "x": [0.0, 0.0], "y": [0.0, 0.0], "r": [0.03, 0.03]}
+    a["_rizoforos"] = [dict(diam_cm=6.0, compr_m=0.5, alt_max_m=1.0, vol_m3=0.001, no_nivel_05=True, geom=g)] * 3
+    a["n_rizoforos"] = 3
+    a["sp"] = "?"
+    b["_rizoforos"] = a["_rizoforos"]; b["n_rizoforos"] = 3; b["sp"] = "Av"; b["arvore_id"] = 99999
+    t = s.tabela().set_index("stem_id")
+    assert t.loc[a["stem_id"], "sugestao_especie"] == "Rh?"
+    assert t.loc[b["stem_id"], "sugestao_especie"] == ""
+
+
+def test_sugestao_rh_desligada_com_limiar_zero(cli):
+    s = _sess(cli)
+    a = s.stems[0]
+    g = {"z": [0.5, 1.0], "x": [0.0, 0.0], "y": [0.0, 0.0], "r": [0.03, 0.03]}
+    a["_rizoforos"] = [dict(diam_cm=6.0, compr_m=0.5, alt_max_m=1.0, vol_m3=0.001, no_nivel_05=True, geom=g)] * 5
+    a["n_rizoforos"] = 5; a["sp"] = "?"
+    assert (s.tabela().set_index("stem_id").loc[a["stem_id"], "sugestao_especie"]) == "Rh?"
+    s.p.root_suggest_min = 0
+    assert (s.tabela()["sugestao_especie"] == "").all()
+
+
+def test_raizes_para_tela_e_rota(cli):
+    s = _sess(cli)
+    lst = s.raizes_para_tela()
+    assert len(lst) == sum(len(x["_rizoforos"]) for x in s.stems)
+    assert set(lst[0]) >= {"stem_id", "arvore_id", "geom"} and set(lst[0]["geom"]) == {"z", "x", "y", "r"}
+    j = cli.get("/api/raizes").json()
+    assert len(j["raizes"]) == len(lst) and j["exploratorio"] is True
+
+
+def test_estado_sem_rizoforos_reabre_e_rota_vazia(cli):
+    s = _sess(cli)
+    est = s.estado()
+    for a in est["arvores"]:
+        for k in ["_rizoforos"] + COLS_RAIZ:
+            a.pop(k, None)
+    s.restaurar(json.loads(json.dumps(est)))
+    assert s.raizes_para_tela() == []
+    t = s.tabela()
+    assert (t[COLS_RAIZ] == 0).all().all() and (t["sugestao_especie"] == "").all()
+    assert cli.get("/api/raizes").json()["raizes"] == []
+    assert len(s.tabela_raizes()) == len(s.tabela_arvores())
+    assert s.tabela_raizes()["n_rizoforos"].sum() == 0
+
+
+def test_desloca_estado_move_geometria_dos_rizoforos(cli):
+    from mangue_app.sessao import desloca_estado
+    s = _sess(cli)
+    est = json.loads(json.dumps(s.estado()))
+    d = desloca_estado(est, 10.0, -5.0)
+    for a0, a1 in zip(est["arvores"], d["arvores"]):
+        for r0, r1 in zip(a0.get("_rizoforos") or [], a1.get("_rizoforos") or []):
+            assert r1["geom"]["x"] == pytest.approx([v + 10.0 for v in r0["geom"]["x"]])
+            assert r1["geom"]["y"] == pytest.approx([v - 5.0 for v in r0["geom"]["y"]])
+            assert r1["geom"]["z"] == r0["geom"]["z"]
+    assert any(a.get("_rizoforos") for a in est["arvores"])
+
+
+def test_adicionada_a_mao_tem_zero_rizoforos(cli):
+    ant = arvores(cli)
+    a = ant[0]
+    r = cli.post("/api/arvores", json=dict(x=a["x"] + 50, y=a["y"] + 50, h=1.3, dbh_manual=12.0))
+    assert r.status_code == 201
+    s = _sess(cli)
+    t = s.tabela()
+    novo = t[t.origem == "manual"].iloc[0]
+    assert novo["n_rizoforos"] == 0 and novo["rizoforo_vol_m3"] == 0
+    assert len(s.raizes_para_tela()) == sum(len(x.get("_rizoforos") or []) for x in s.stems)
+    assert len(s.tabela_raizes()) == len(s.tabela_arvores())
+
+
+def test_juntar_soma_rizoforos_na_arvore(cli):
+    s = _sess(cli)
+    a, b = (_com_raiz(s) + [x for x in s.stems if not x.get("_rizoforos")])[:2]
+    assert a["stem_id"] != b["stem_id"]
+    antes = s.tabela_raizes().set_index("arvore_id")["n_rizoforos"].sum()
+    assert cli.post("/api/juntar", json=dict(ids=[a["stem_id"], b["stem_id"]])).status_code == 200
+    t = s.tabela_raizes()
+    linha = t[t.arvore_id == s.stems[a["stem_id"] - 1]["arvore_id"]].iloc[0]
+    mesmos = [x for x in s.stems if x["arvore_id"] == s.stems[a["stem_id"] - 1]["arvore_id"]]
+    assert linha["n_fustes"] == len(mesmos) >= 2
+    assert linha["n_rizoforos"] == sum(len(x["_rizoforos"]) for x in mesmos) >= len(a["_rizoforos"]) + len(b["_rizoforos"])
+    assert t["n_rizoforos"].sum() == antes
+    assert (t["exploratorio"] == "sim").all()
+    for col in t.columns:
+        assert str(col).isascii()
+    for v in t.select_dtypes(include=["object", "str"]).to_numpy().ravel():
+        assert str(v).isascii(), v
+
+
+def test_classificar_contagem_soma_total_e_invalida(cli):
+    s = _sess(cli)
+    assert s.classe is None and s.xyz_n is None  # projeto reaberto: o solo e refeito dentro da tarefa
+    j = espera(cli, cli.post("/api/classificar", json={}))
+    assert j["estado"] == "concluida", j
+    c = j["resultado"]["contagem"]
+    assert set(c) == {"solo", "tronco", "raiz", "outro"}
+    assert sum(c.values()) == len(s.xyz_n) == j["resultado"]["total"]
+    assert c["tronco"] > 0 and c["solo"] > 0
+    assert s.classe is not None and s.classe.dtype == np.uint8 and len(s.classe) == len(s.xyz_n)
+    # remedir muda as arvores: classe invalidada
+    sid = next(a["stem_id"] for a in arvores(cli) if cli.post(f"/api/arvores/{a['stem_id']}/remedir", json=dict(h=1.0)).status_code == 200)
+    assert s.classe is None
+    s.classificar()
+    assert s.classe is not None
+    cli.post("/api/desfazer", json={})
+    assert s.classe is None
+    s.classificar()
+    a = arvores(cli)[0]
+    assert cli.post("/api/recorte", json=dict(cx=a["x"], cy=a["y"], w=10.0, h=10.0, ang=0.0)).status_code == 200
+    assert s.classe is None
+
+
+def test_classificar_sem_solo_recusa(cli):
+    s = _sess(cli)
+    s.solo_pendente = False
+    s.xyz_n = None
+    r = cli.post("/api/classificar", json={})
+    assert r.status_code == 409
+
+
+def test_classes_amostra_binario(cli):
+    espera(cli, cli.post("/api/classificar", json={}))
+    r = cli.get("/api/classes_amostra", params=dict(n=5000))
+    assert r.status_code == 200
+    i = r.content.index(b"\n")
+    cab = json.loads(r.content[:i])
+    assert cab["modo"] == "classe" and cab["n"] <= 5000
+    valor = np.frombuffer(r.content[i + 1 + cab["n"] * 12:], np.uint8)
+    assert len(valor) == cab["n"] and set(np.unique(valor)) <= {1, 2, 3, 4}
+
+
+# ---------------------------------------------------------------- fix round 1
+
+def test_sugestao_ignora_fusto_removido(cli):
+    s = _sess(cli)
+    a, b = s.stems[0], s.stems[1]
+    g = {"z": [0.5, 1.0], "x": [0.0, 0.0], "y": [0.0, 0.0], "r": [0.03, 0.03]}
+    um = dict(diam_cm=6.0, compr_m=0.5, alt_max_m=1.0, vol_m3=0.001, no_nivel_05=True, geom=g)
+    for x in (a, b):
+        x["_rizoforos"] = [um, um]; x["n_rizoforos"] = 2; x["sp"] = "?"; x["deleted"] = False
+    b["arvore_id"] = a["arvore_id"]
+    t = s.tabela().set_index("stem_id")
+    assert t.loc[a["stem_id"], "sugestao_especie"] == "Rh?"
+    b["deleted"] = True
+    t = s.tabela().set_index("stem_id")
+    assert t.loc[a["stem_id"], "sugestao_especie"] == ""
+    assert s.tabela_raizes().set_index("arvore_id").loc[a["arvore_id"], "sugestao_especie"] == ""
+
+
+def test_classe_sobrevive_a_especie_e_cai_em_geometria(cli):
+    s = _sess(cli)
+    s.classificar()
+    assert s.classe is not None
+    sid = arvores(cli)[0]["stem_id"]
+    assert cli.patch(f"/api/arvores/{sid}", json=dict(sp="Av")).status_code == 200
+    assert s.classe is not None
+    assert cli.patch(f"/api/arvores/{sid}", json=dict(deleted=True)).status_code == 200
+    assert s.classe is None
+    s.classificar()
+    assert cli.patch(f"/api/arvores/{sid}", json=dict(deleted=False)).status_code == 200
+    assert s.classe is None
+    s.classificar()
+    ok = next(a["stem_id"] for a in arvores(cli) if cli.post(f"/api/arvores/{a['stem_id']}/remedir", json=dict(h=1.0)).status_code == 200)
+    assert s.classe is None

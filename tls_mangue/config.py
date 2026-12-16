@@ -54,8 +54,29 @@ class Params:
     root_attach_margin: float = 0.12  # m. Margem para considerar que uma cadeia encosta no tronco
     root_radius_ratio: float = 1.5  # o tronco precisa ter raio >= esta razao x o da cadeia candidata a raiz
     root_extrapolate: float = 1.5   # m. Quanto o eixo da cadeia candidata a raiz e prolongado para cima
+    root_assign_dist: float = 1.0   # m. Rizoforo mais longe que isso de qualquer fuste nao e atribuido
+    root_suggest_min: int = 3       # rizoforos por arvore a partir dos quais se sugere Rhizophora (Rh?)
+    class_ground_tol: float = 0.10  # m. Pontos ate esta altura sao solo
+    class_radius_factor: float = 1.15  # raio do cilindro de tronco = fator x raio do fuste
+    class_margin: float = 0.03      # m. Folga somada ao raio do cilindro de tronco
+    root_search_radius: float = 2.5  # m. Detector de rizoforos: distancia horizontal maxima ao eixo do fuste
+    root_zmax: float = 3.0          # m. Detector de rizoforos: altura maxima das fatias
+    root_r_max: float = 0.10        # m. Raio maximo do circulo de rizoforo
+    root_link_dist: float = 0.35    # m. Deslocamento horizontal maximo entre fatias consecutivas de um rizoforo
+    root_link_gate: float = 0.20    # m. Desvio maximo da posicao prevista (extrapolacao do ultimo deslocamento)
+    rizo_min_slices: int = 3        # fatias minimas de um rizoforo (root_min_slices e outro parametro, do DAP)
+    rizo_min_converge: float = 0.04  # m. O topo do rizoforo precisa estar tanto mais perto do eixo que a base
+    rizo_zmin_max: float = 1.3      # m. A base do rizoforo precisa chegar ate esta altura
+    rizo_arc_deg: float = 60.0      # graus. Arco minimo dos circulos de rizoforo
+    rizo_slice_min: float = 0.3     # m. Primeira fatia do detector de rizoforos (a raiz em arco e fina e chega ao chao)
+    rizo_slice_thickness: float = 0.06  # m. Espessura das fatias (fina: raiz inclinada vira elipse numa fatia grossa)
+    rizo_r_min: float = 0.008       # m. Raio minimo do circulo de rizoforo
+    rizo_min_inliers: int = 6       # pontos minimos do circulo (raiz fina tem poucos pontos por fatia)
+    rizo_cluster_eps: float = 0.04  # m. DBSCAN da fatia
+    rizo_cluster_min: int = 5       # pontos minimos do aglomerado
     multi_stem_dist: float = 0.5    # m. Fustes com bases mais proximas que isso formam uma arvore
     merge_radius: float = 0.12      # m. Cadeias mais proximas que isso sao duplicatas
+    twin_radius: float = 0.30       # m. Gemeos paralelos (eixos a <= isso, DAP parecido, mesma direcao): fica o menos inclinado. 0 desliga
 
     # ---- 5. DAP (altura de medicao adaptativa) ----
     dbh_height: float = 1.3         # m. Altura padrao de medicao

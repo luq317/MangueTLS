@@ -2,7 +2,7 @@
 (pasta da bancada, p.ex. ~/MangueTLS_bancada). Nenhum dado entra no repositorio.
 
 Referencia atual: LEITOR CANONICO (leitor E57 em blocos, grade de voxel ancorada no minimo global dos pontos),
-cinco parcelas (H2, I2, F3, F2 2023, F2 2024), params_v3.json + padroes dos pacotes 2 e 3 (recongelado em 15/12/2026), semente 0, avaliador avalia_unico.py da Etapa 2.
+cinco parcelas (H2, I2, F3, F2 2023, F2 2024), params_v3.json + padroes dos pacotes 2 e 3 (recongelado em 15/12/2026; F3 re-congelado em 16/12/2026 com twin_radius: RMSE 3,573 -> 3,555), semente 0, avaliador avalia_unico.py da Etapa 2.
 Dois portoes: (1) por parcela, igualdade exata (1e-3) com os numeros congelados enquanto o motor nao mudar de
 proposito; (2) agregado das cinco: recall >= 0,815 e RMSE de DAP <= 4,4 cm (ruido medido: a grade de voxel sozinha
 muda o RMSE de uma parcela em 2,5 a 3 cm e o recall agregado de 0,815 a 0,832). Os numeros da Etapa 2 (pacote `e57`,
@@ -24,7 +24,7 @@ pytestmark = [pytest.mark.dados_reais,
 CANONICO = {
     "H2": (0.76923, 1.588, 26, 20, 18),
     "I2": (0.76, 4.471, 25, 19, 18),
-    "F3": (0.95652, 3.573, 46, 44, 44),
+    "F3": (0.95652, 3.555, 46, 44, 44),
     "F2_2023": (0.91892, 4.248, 37, 34, 25),
     "F2_2024": (0.84, 3.041, 50, 42, 23),
 }

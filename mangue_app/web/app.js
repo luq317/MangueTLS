@@ -7,7 +7,7 @@ const PASSOS = [
   { id: "abrir", nome: "Abrir", ajuda: "<b>Passo 1.</b> Escolha o arquivo da nuvem (E57, LAS ou LAZ). A primeira leitura demora; nas próximas o projeto abre pelo cache." },
   { id: "recorte", nome: "Recortar", ajuda: "<b>Passo 2.</b> Marque a área da parcela. Tudo fora do recorte é ignorado nos passos seguintes." },
   { id: "solo", nome: "Solo", ajuda: "<b>Passo 3.</b> Calcule o solo (MDT) para obter a altura de cada ponto acima do chão." },
-  { id: "classes", nome: "Classes", ajuda: "<b>Passo 4.</b> Separação em solo, folhas e galhos, tronco e raiz. Ainda não disponível nesta versão." },
+  { id: "classes", nome: "Classes", ajuda: "<b>Passo 4.</b> Classifique os pontos em solo, tronco, raiz e outro (copa, folhas, mato) e veja a nuvem por classe. Precisa dos troncos detectados no passo 5; a parte de raízes é exploratória." },
   { id: "arvores", nome: "Árvores", ajuda: "<b>Passo 5.</b> Detecte os troncos, meça o DAP e revise cada árvore. Use a faixa de altura da vista 3D para ver os troncos sem a copa." },
   { id: "relatorio", nome: "Relatório", ajuda: "<b>Passo 6.</b> Gere o relatório e exporte os arquivos da parcela." },
 ];
@@ -84,7 +84,6 @@ function montaControlesVista() {
         await cena.trocaModo(modo);
         document.querySelectorAll("#g-cor button").forEach((x) => x.classList.toggle("ativo", x === b));
         if (modo === "altura_norm" && !estado.solo) avisa("Calcule o solo (passo 3) para colorir pela altura acima do chão.", "aviso");
-        if (modo === "classe") avisa("A separação em classes ainda não foi feita (passo 4); os pontos aparecem sem classe.", "aviso");
         if (modo === "arvore" && !estado.arvores.length) avisa("Nenhuma árvore detectada ainda (passo 5).", "aviso");
       } catch (e) { avisa(e.message, "erro"); }
     });

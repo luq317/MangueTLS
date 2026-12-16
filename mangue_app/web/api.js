@@ -104,6 +104,7 @@ export const api = {
     if (cab.campos.includes("r")) return { cab, xyz, rgb: new Uint8Array(buf.slice(ini, ini + cab.n * 3)) };
     return { cab, xyz, valor: new Uint8Array(buf.slice(ini, ini + cab.n)) };
   },
+  classesAmostra: (sinal) => api.binario("/api/classes_amostra", sinal),
   amostra: (n, modo, sinal, soRecorte = false) =>
     api.binario(`/api/nuvem/amostra?n=${n}&modo=${modo}${soRecorte ? "&recorte=1" : ""}`, sinal),
   regiao: (x0, y0, x1, y1, n, modo, sinal, soRecorte = false) =>

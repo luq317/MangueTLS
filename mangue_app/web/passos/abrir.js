@@ -170,7 +170,7 @@ export async function monta(ctx) {
       const res = await api.tarefa(tarefa, (t) => { prog.value = t.progresso || 0; msg.textContent = t.texto; }, t0);
       estado.projeto = res;
       estado.recorte = res.recorte || null;
-      estado.solo = false; estado.resultadoSolo = null;
+      estado.solo = false; estado.resultadoSolo = null; estado.resultadoClasses = null; estado.arvores = [];
       window.dispatchEvent(new CustomEvent("mangue:projeto", { detail: res }));
       msg.textContent = "Carregando a nuvem na tela…";
       if (cena) {

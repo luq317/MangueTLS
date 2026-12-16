@@ -55,12 +55,11 @@ void main() {
     if (vValor < 0.5) cor = vec3(0.42);
     else cor = hsv(fract(vValor * 0.61803399), 0.75, 0.95);
   } else if (uModo < 2.5) {
-    float c = floor(vValor + 0.5);
-    if (c < 0.5) cor = vec3(0.45);
-    else if (c < 1.5) cor = vec3(0.55, 0.38, 0.22);   // solo
-    else if (c < 2.5) cor = vec3(0.25, 0.75, 0.30);   // folhas e galhos
-    else if (c < 3.5) cor = vec3(0.95, 0.55, 0.10);   // tronco
-    else cor = vec3(0.65, 0.35, 0.85);                // raiz
+    float c = floor(vValor + 0.5);   // codigos do servidor: 1 outro, 2 solo, 3 tronco, 4 raiz (0 = sem classe)
+    if (c < 1.5) cor = vec3(0.55);                    // outro / sem classe: cinza
+    else if (c < 2.5) cor = vec3(0.78, 0.64, 0.43);   // solo: marrom claro
+    else if (c < 3.5) cor = vec3(0.24, 0.48, 1.00);   // tronco: azul
+    else cor = vec3(0.60, 0.24, 0.05);                // raiz: marrom escuro queimado
   } else if (uModo < 3.5) cor = uCor;
   else if (uModo < 4.5) cor = vCor;
   else cor = vec3(clamp(vValor / 255.0, 0.0, 1.0));
@@ -433,6 +432,7 @@ export function criaVista(container, opc = {}) {
     cena.removeCamada("regiao");
     amostraSoRecorte = soRecorte;
     estado.soRecorte = soRecorte;
+    estado.classes = false;   // amostra normal: sai do "ver por classe"
     const modo = estado.modo;
     const r = await api.amostra(n, modo, sinalAmostra.signal, soRecorte);
     amostraCab = r.cab;
@@ -449,6 +449,7 @@ export function criaVista(container, opc = {}) {
   // Ao mudar o modo de cor, o servidor recalcula o campo valor (mesma ordem dos pontos).
   cena.trocaModo = async function (modo) {
     if (!modosServidor.includes(modo)) throw new Error(`O modo "${modo}" não está disponível.`);
+    if (modo === "classe") return cena.carregaClasses();
     const ant = estado.modo;
     estado.modo = modo;
     if (!camadas.has("amostra")) { aplicaUniformes(); return; }
@@ -462,9 +463,27 @@ export function criaVista(container, opc = {}) {
     if (cena.aoModo) cena.aoModo(modo);
   };
 
+  // Modo classe: a amostra vem de /api/classes_amostra (cada ponto com a classe da última classificação). Não busca regiões
+  // (a rota de região não conhece as classes). Sem classificação o servidor responde 409 e o modo anterior continua.
+  cena.carregaClasses = async function () {
+    const r = await api.classesAmostra();
+    clearTimeout(temporizador);
+    geracaoRegiao++;
+    if (sinalRegiao) sinalRegiao.abort();
+    cena.removeCamada("regiao");
+    if (sinalAmostra) sinalAmostra.abort();
+    estado.modo = "classe";
+    estado.classes = true;
+    amostraCab = r.cab;
+    cena.adicionaCamada("amostra", r);
+    aplicaUniformes();
+    if (cena.aoModo) cena.aoModo("classe");
+    return r.cab;
+  };
+
   // Regioes: se a amostra nao tem todos os pontos e a camera esta perto, busca os pontos do retangulo visivel.
   async function carregaRegiao() {
-    if (!amostraCab || !camadas.has("amostra")) return;
+    if (!amostraCab || !camadas.has("amostra") || estado.classes) return;
     if (amostraCab.n >= amostraCab.total) return; // a amostra ja tem todos
     const dist = camera.position.distanceTo(ctl.target);
     const meia = (dist * Math.tan((camera.fov * Math.PI) / 360) / camera.zoom) * Math.max(camera.aspect, 1);

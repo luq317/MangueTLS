@@ -64,3 +64,39 @@ def atribuir(roots, stems, p):
         s["rizoforo_alt_max_m"] = float(max(m["alt_max_m"] for m in rs))
         s["rizoforo_vol_m3"] = float(sum(m["vol_m3"] for m in rs))
     return n_sem
+
+
+TABELA_COLS = ["arvore_id", "x", "y", "n_fustes", "n_rizoforos", "n_rizoforos_05m", "diam_med_cm",
+               "diam_max_cm", "alt_max_m", "vol_0a4m_m3", "sugestao_especie", "exploratorio"]
+
+
+def tabela_raizes(stems_df, p=None):
+    """Uma linha por arvore com os totais dos rizoforos dos seus fustes. Exploratorio.
+    `sugestao_especie` = "Rh?" quando a arvore tem root_suggest_min ou mais rizoforos."""
+    import pandas as pd
+    from .arvores import agrupar_fustes
+    from .config import Params
+    p = p or Params()
+    d = stems_df
+    if len(d) == 0:
+        return pd.DataFrame(columns=TABELA_COLS)
+    d = d.copy()
+    for c in COLUNAS:
+        if c not in d.columns:
+            d[c] = 0
+        d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0)
+    ids = agrupar_fustes(d).to_numpy()
+    linhas = []
+    for aid, g in d.groupby(ids, sort=True):
+        n = int(g["n_rizoforos"].sum())
+        dm = float((g["rizoforo_diam_med_cm"] * g["n_rizoforos"]).sum() / n) if n else 0.0
+        linhas.append({
+            "arvore_id": int(aid), "x": float(g["x"].mean()), "y": float(g["y"].mean()),
+            "n_fustes": int(len(g)), "n_rizoforos": n,
+            "n_rizoforos_05m": int(g["n_rizoforos_05m"].sum()), "diam_med_cm": dm,
+            "diam_max_cm": float(g["rizoforo_diam_max_cm"].max()),
+            "alt_max_m": float(g["rizoforo_alt_max_m"].max()),
+            "vol_0a4m_m3": float(g["rizoforo_vol_m3"].sum()),
+            "sugestao_especie": "Rh?" if n >= p.root_suggest_min else "",
+            "exploratorio": "sim"})
+    return pd.DataFrame(linhas, columns=TABELA_COLS)

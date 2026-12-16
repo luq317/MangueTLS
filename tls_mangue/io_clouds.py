@@ -90,7 +90,7 @@ def read_cloud(path, thin=None, deslocamento_grade=None, progresso=None, info=No
     raise ValueError(f"Formato nao suportado: {ext}. Exporte como LAS/LAZ, E57, XYZ ou PTS.")
 
 
-def write_labeled_las(path, xyz, tree_id, height):
+def write_labeled_las(path, xyz, tree_id, height, classe=None):
     """Grava LAS/LAZ com tree_id (int32, -1 = sem fuste) e height (altura acima do solo).
     O tree_id pode ser aberto no CloudCompare (campo escalar) ou editado no Segfix."""
     import laspy
@@ -103,4 +103,6 @@ def write_labeled_las(path, xyz, tree_id, height):
     las.x, las.y, las.z = xyz[:, 0], xyz[:, 1], xyz[:, 2]
     las.tree_id = np.asarray(tree_id, dtype=np.int32)
     las.height = np.asarray(height, dtype=np.float32)
+    if classe is not None:  # 1 outro, 2 solo, 3 tronco, 4 raiz (veja classificar.py)
+        las.classification = np.asarray(classe, dtype=np.uint8)
     las.write(str(path))

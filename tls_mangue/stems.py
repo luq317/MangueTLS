@@ -644,7 +644,8 @@ def detect_stems(xyz_n, p, seed=0, dtm=None, chao=None):
     stems.sort(key=lambda s: (s["x"], s["y"]))
     for i, s in enumerate(stems, 1):
         s["stem_id"] = i
-    from .raizes import atribuir
+    from .raizes import atribuir, detectar_rizoforos
+    roots = roots + detectar_rizoforos(xyz_n, stems, p, seed=seed, existentes=roots)
     n_sem = atribuir(roots, stems, p)
     return stems, {"chains_raw": n_raw, "stems": len(stems), "raizes_sem_arvore": n_sem,
                    "rizoforos": len(roots)}

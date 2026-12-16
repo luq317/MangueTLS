@@ -100,3 +100,136 @@ def tabela_raizes(stems_df, p=None):
             "sugestao_especie": "Rh?" if n >= p.root_suggest_min else "",
             "exploratorio": "sim"})
     return pd.DataFrame(linhas, columns=TABELA_COLS)
+
+
+# ---------------------------------------------------------------- detector proprio (raizes em arco)
+def _eixo_xy(s, z):
+    return np.polyval(s["_bx"], z), np.polyval(s["_by"], z)
+
+
+def _regioes(xyz_n, stems, p):
+    """Para cada fuste, indices dos pontos na sua regiao (donut), cada ponto no fuste de eixo mais proximo.
+    Usa cKDTree sobre os pontos filtrados por altura: custo proporcional aos pontos perto dos fustes."""
+    from scipy.spatial import cKDTree
+    zm = (xyz_n[:, 2] >= 0.3) & (xyz_n[:, 2] <= p.root_zmax)
+    idx = np.where(zm)[0]
+    if len(idx) == 0 or not stems:
+        return [], idx
+    tree = cKDTree(xyz_n[idx, :2])
+    zr = 0.5 * (0.3 + p.root_zmax)
+    melhor = np.full(len(idx), np.inf); dono = np.full(len(idx), -1, dtype=np.int64)
+    for k, s in enumerate(stems):
+        cx, cy = _eixo_xy(s, zr)
+        cand = np.asarray(tree.query_ball_point([cx, cy], p.root_search_radius + 1.0), dtype=np.int64)
+        if len(cand) == 0:
+            continue
+        q = xyz_n[idx[cand]]
+        ax, ay = _eixo_xy(s, q[:, 2])
+        d = np.hypot(q[:, 0] - ax, q[:, 1] - ay)
+        ok = (d <= p.root_search_radius) & (d < melhor[cand])
+        melhor[cand[ok]] = d[ok]; dono[cand[ok]] = k
+    # o ponto fica com o fuste de eixo mais proximo; so depois se tira o miolo (tronco) de cada fuste
+    rmin = np.array([1.3 * s["_r"] + 0.03 for s in stems])
+    dentro = (dono >= 0) & (melhor <= rmin[np.maximum(dono, 0)])
+    dono[dentro] = -1
+    return dono, idx
+
+
+def _cadeias_do_fuste(pts, s, p, rng, stats=None):
+    from dataclasses import replace
+    from .stems import circles_in_slice, _new_chain, _append, _predict
+    from scipy.optimize import linear_sum_assignment
+    pp = replace(p, r_max=p.root_r_max, r_min=p.rizo_r_min, min_inliers=p.rizo_min_inliers,
+                 cluster_eps=p.rizo_cluster_eps, cluster_min_samples=p.rizo_cluster_min,
+                 min_arc_deg=p.rizo_arc_deg, min_arc_sparse_deg=p.rizo_arc_deg)
+    o = np.argsort(pts[:, 2]); pts = pts[o]; zs = pts[:, 2]
+    chains = []
+    for h in np.arange(p.rizo_slice_min, p.root_zmax + 1e-9, p.slice_step):
+        a = np.searchsorted(zs, h - p.rizo_slice_thickness / 2); b = np.searchsorted(zs, h + p.rizo_slice_thickness / 2, "right")
+        cands = circles_in_slice(pts[a:b, :2], pp, rng) if b - a >= p.rizo_cluster_min else []
+        active = [c for c in chains if c["miss"] <= 1]
+        used = set(); matched = set()
+        if active and cands:
+            cost = np.full((len(active), len(cands)), 1e6)
+            for i, ch in enumerate(active):
+                if len(ch["z"]) >= 2:
+                    # extrapolacao do ultimo deslocamento
+                    f = (h - ch["z"][-1]) / (ch["z"][-1] - ch["z"][-2])
+                    px = ch["x"][-1] + (ch["x"][-1] - ch["x"][-2]) * f
+                    py = ch["y"][-1] + (ch["y"][-1] - ch["y"][-2]) * f
+                else:
+                    px, py = ch["x"][-1], ch["y"][-1]
+                rl = ch["r"][-1]
+                for j, cd in enumerate(cands):
+                    dl = math.hypot(cd["x"] - ch["x"][-1], cd["y"] - ch["y"][-1])
+                    dp = math.hypot(cd["x"] - px, cd["y"] - py)
+                    if dl <= p.root_link_dist * (1 + ch["miss"]) and dp <= p.root_link_gate * (1 + 0.5 * ch["miss"]) \
+                            and abs(cd["r"] - rl) <= max(0.04, 0.6 * rl):
+                        cost[i, j] = dp + 0.1 * dl
+            ri, ci = linear_sum_assignment(cost)
+            for i, j in zip(ri, ci):
+                if cost[i, j] < 1e5:
+                    _append(active[i], h, cands[j]); used.add(j); matched.add(i)
+        for i, ch in enumerate(active):
+            if i not in matched:
+                ch["miss"] += 1
+        for j, cd in enumerate(cands):
+            if j not in used:
+                chains.append(_new_chain(h, cd))
+    out = []
+    for ch in chains:
+        if stats is not None:
+            stats["cad"] = stats.get("cad", 0) + 1
+        if len(ch["z"]) < p.rizo_min_slices:
+            continue
+        if stats is not None:
+            stats["min_slices"] = stats.get("min_slices", 0) + 1
+        if min(ch["z"]) > p.rizo_zmin_max:
+            continue
+        if stats is not None:
+            stats["zmin"] = stats.get("zmin", 0) + 1
+        z = np.array(ch["z"]); x = np.array(ch["x"]); y = np.array(ch["y"])
+        ax, ay = _eixo_xy(s, z)
+        d = np.hypot(x - ax, y - ay)
+        k0, k1 = int(np.argmin(z)), int(np.argmax(z))
+        if d[k1] > d[k0] - p.rizo_min_converge:
+            continue
+        if stats is not None:
+            stats["converge"] = stats.get("converge", 0) + 1
+        out.append(ch)
+    return out
+
+
+def _mesma_raiz(a, b, p):
+    """Cadeias que se sobrepoem em fatias comuns (circulos a menos de 0,6 x o maior raio) sao a mesma raiz."""
+    zb = {round(z, 6): i for i, z in enumerate(b["z"])}
+    n = 0
+    for i, z in enumerate(a["z"]):
+        j = zb.get(round(z, 6))
+        if j is not None and math.hypot(a["x"][i] - b["x"][j], a["y"][i] - b["y"][j]) < \
+                max(0.6 * max(a["r"][i], b["r"][j]), 0.05):
+            n += 1
+    return n >= min(2, len(a["z"]), len(b["z"]))
+
+
+def detectar_rizoforos(xyz_n, stems, p, seed=0, existentes=()):
+    """Detector proprio de rizoforos em arco (nao altera os fustes). Devolve cadeias (formato de build_chains)
+    sem duplicatas entre si nem contra `existentes`. Exploratorio."""
+    if not stems:
+        return []
+    rng = np.random.default_rng(seed + 7919)
+    dono, idx = _regioes(xyz_n, stems, p)
+    if len(idx) == 0:
+        return []
+    novas = []
+    for k, s in enumerate(stems):
+        sel = idx[dono == k]
+        if len(sel) < p.min_inliers:
+            continue
+        novas += _cadeias_do_fuste(xyz_n[sel], s, p, rng)
+    novas.sort(key=lambda c: -len(c["z"]))
+    final = []
+    for c in novas:
+        if not any(_mesma_raiz(c, f, p) for f in final) and not any(_mesma_raiz(c, e, p) for e in existentes):
+            final.append(c)
+    return final

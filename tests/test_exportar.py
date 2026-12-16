@@ -208,3 +208,32 @@ def test_exportacao_serve_arquivos_so_da_pasta(projeto):
     # nada fora da pasta de exportacao
     for ruim in ("../parametros.json", "..%2Fparametros.json", "%2e%2e/correcoes.json", "nao_existe.pdf"):
         assert cli.get(f"/api/exportacao/{ruim}").status_code == 404, ruim
+
+
+def test_exportar_planilha_por_arvore(projeto):
+    cli, pasta, d = projeto
+    j = espera(cli, cli.post("/api/exportar", json={}))
+    assert j["estado"] == "concluida", j
+    exp = pasta / "exportacao"
+    fustes = pd.read_csv(exp / "arvores_corrigidas.csv")
+    arv = pd.read_csv(exp / "arvores_por_arvore.csv")
+    assert "arvore_id" in fustes.columns
+    assert list(arv.columns)[:11] == ["arvore_id", "x", "y", "x_utm", "y_utm", "n_fustes", "dbhs_cm", "dbh_eq_cm", "basal_area_m2", "height_m", "flags"]
+    assert len(arv) == fustes["arvore_id"].nunique() and arv["n_fustes"].sum() == len(fustes)
+    for f in ("arvores_corrigidas.csv", "arvores_por_arvore.csv"):  # ASCII puro: abre certo no Excel do Windows
+        (exp / f).read_bytes().decode("ascii")
+
+
+def test_exportar_colunas_de_confianca(projeto):
+    cli, pasta, d = projeto
+    s = cli.app.state.estado.projeto.sessao
+    s.stems[0]["flags"] = "LOW_DENSITY;REVIEW"
+    s.stems[1]["flags"] = "GROUND_UNMEASURED;REVIEW;HEIGHT_ESTIMATED"
+    j = espera(cli, cli.post("/api/exportar", json={}))
+    assert j["estado"] == "concluida", j
+    fustes = pd.read_csv(pasta / "exportacao" / "arvores_corrigidas.csv").set_index("stem_id")
+    for c in ("confianca", "chao_medido", "altura_estimada"):
+        assert c in fustes.columns
+    a, b = s.stems[0]["stem_id"], s.stems[1]["stem_id"]
+    assert fustes.loc[a, "confianca"] == "baixa"
+    assert fustes.loc[b, "chao_medido"] == "nao" and fustes.loc[b, "altura_estimada"] == "sim"

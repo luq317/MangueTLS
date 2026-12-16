@@ -75,8 +75,9 @@ def _refine(xy, cx, cy, r):
     return sol.x[0], sol.x[1], abs(sol.x[2])
 
 
-def ransac_circle(xy, p, rng):
-    """Circulo por RANSAC com limites de raio. Retorna dict ou None."""
+def ransac_circle(xy, p, rng, min_arc=None):
+    """Circulo por RANSAC com limites de raio. Retorna dict ou None. min_arc substitui p.min_arc_deg se dado."""
+    min_arc = p.min_arc_deg if min_arc is None else min_arc
     n = len(xy)
     if n < p.min_inliers:
         return None
@@ -110,7 +111,7 @@ def ransac_circle(xy, p, rng):
     ang = np.degrees(np.arctan2(xy[inl, 1] - cy, xy[inl, 0] - cx)) % 360
     arc = 10.0 * len(np.unique((ang // 10).astype(int)))
     inner = float((d < 0.6 * r).sum()) / max(1, int((d < 1.3 * r).sum()))
-    if rmse > p.max_circle_rmse or arc < p.min_arc_deg or inner > p.max_inner_fraction:
+    if rmse > p.max_circle_rmse or arc < min_arc or inner > p.max_inner_fraction:
         return None
     return {"x": cx, "y": cy, "r": r, "rmse": rmse, "arc": arc, "n": int(inl.sum()), "inl": inl}
 
@@ -123,13 +124,15 @@ def circles_in_slice(xy, p, rng):
     out = []
     for c in np.unique(lab[lab >= 0]):
         pts = xy[lab == c]
+        esparso = len(pts) < p.sparse_min_points
+        arc_min = min(p.min_arc_deg, p.min_arc_sparse_deg) if esparso else p.min_arc_deg
         for _ in range(p.max_circles_per_cluster):
             if len(pts) < p.min_inliers:
                 break
-            circ = ransac_circle(pts, p, rng)
+            circ = ransac_circle(pts, p, rng, arc_min)
             if circ is None:
                 break
-            out.append({k: v for k, v in circ.items() if k != "inl"})
+            out.append({**{k: v for k, v in circ.items() if k != "inl"}, "sparse": esparso})
             pts = pts[~circ["inl"]]
     return out
 
@@ -173,18 +176,90 @@ def build_chains(xyz_n, p, seed=0):
                 ch["miss"] += 1
             for cd in cands:
                 chains.append(_new_chain(h, cd))
+    if p.max_lean_deg > 0:
+        chains += _tilted_chains(chains, p)
     return chains
 
 
+def _tilted_chains(chains, p):
+    """Segunda passada (troncos inclinados): so com os circulos de cadeias que seriam descartadas por terem menos de
+    min_chain_slices fatias. Elos longos (salto horizontal ate slice_step*(1+falhas)*tan(min(max_lean_deg, tilt_link_max_deg))+0.05), com
+    raio parecido e direcao coerente (dentro de ~15 graus da direcao corrente da cadeia, com 2+ pontos). So fica a
+    cadeia que atinge min_chain_slices e tem inclinacao >= tilt_min_deg. As cadeias existentes nao sao alteradas."""
+    circ = []
+    for ch in chains:
+        if len(ch["z"]) < _min_slices(ch, p):
+            for i in range(len(ch["z"])):
+                circ.append((ch["z"][i], {"x": ch["x"][i], "y": ch["y"][i], "r": ch["r"][i],
+                                          "rmse": ch["rmse"][i], "arc": ch["arc"][i], "sparse": (ch.get("sparse") or [False] * len(ch["z"]))[i]}))
+    if len(circ) < p.min_chain_slices:
+        return []
+    tan_max = math.tan(math.radians(min(p.max_lean_deg, p.tilt_link_max_deg)))
+    new = []
+    for h in sorted({round(c[0], 6) for c in circ}):
+        cands = [c[1] for c in circ if round(c[0], 6) == h]
+        active = [ch for ch in new if ch["miss"] <= p.max_gap_slices]
+        cost = np.full((len(active), len(cands)), 1e6)
+        for i, ch in enumerate(active):
+            if len(ch["z"]) >= 2:
+                px, py = _predict(ch, h)
+            else:
+                px, py = ch["x"][-1], ch["y"][-1]
+            allow = p.slice_step * (1 + ch["miss"]) * tan_max + 0.05
+            dirv = np.array([ch["x"][-1] - ch["x"][0], ch["y"][-1] - ch["y"][0]])
+            for j, cd in enumerate(cands):
+                step = np.array([cd["x"] - ch["x"][-1], cd["y"] - ch["y"][-1]])
+                dist = math.hypot(cd["x"] - px, cd["y"] - py) if len(ch["z"]) >= 2 else float(np.hypot(*step))
+                rl = ch["r"][-1]
+                if dist > allow or abs(cd["r"] - rl) > max(0.04, 0.6 * rl):
+                    continue
+                nd, ns = float(np.hypot(*dirv)), float(np.hypot(*step))
+                if len(ch["z"]) >= 2 and nd > 0.05 and ns > 0.02:
+                    if np.dot(dirv, step) / (nd * ns) < math.cos(math.radians(15.0)):
+                        continue
+                cost[i, j] = dist
+        used, matched = set(), set()
+        if len(active) and len(cands):
+            ri, ci = linear_sum_assignment(cost)
+            for i, j in zip(ri, ci):
+                if cost[i, j] < 1e5:
+                    _append(active[i], h, cands[j]); used.add(j); matched.add(i)
+        for i, ch in enumerate(active):
+            if i not in matched:
+                ch["miss"] += 1
+        for j, cd in enumerate(cands):
+            if j not in used:
+                new.append(_new_chain(h, cd))
+    out = []
+    for ch in new:
+        if len(ch["z"]) < _min_slices(ch, p):
+            continue
+        bx, by = _axis(ch)
+        if math.degrees(math.atan(math.hypot(bx[0], by[0]))) >= p.tilt_min_deg:
+            out.append(ch)
+    return out
+
+
+def _frac_sparse(ch):
+    return float(np.mean(ch["sparse"])) if ch.get("sparse") else 0.0
+
+
+def _min_slices(ch, p):
+    """Fatias minimas: min_chain_slices_sparse se a maioria dos circulos da cadeia e esparsa, senao min_chain_slices."""
+    if _frac_sparse(ch) > 0.5:
+        return min(p.min_chain_slices, p.min_chain_slices_sparse)
+    return p.min_chain_slices
+
+
 def _new_chain(h, cd):
-    ch = {"z": [], "x": [], "y": [], "r": [], "rmse": [], "arc": [], "miss": 0}
+    ch = {"z": [], "x": [], "y": [], "r": [], "rmse": [], "arc": [], "sparse": [], "miss": 0}
     _append(ch, h, cd)
     return ch
 
 
 def _append(ch, h, cd):
     ch["z"].append(h); ch["x"].append(cd["x"]); ch["y"].append(cd["y"]); ch["r"].append(cd["r"])
-    ch["rmse"].append(cd["rmse"]); ch["arc"].append(cd["arc"]); ch["miss"] = 0
+    ch["rmse"].append(cd["rmse"]); ch["arc"].append(cd["arc"]); ch["sparse"].append(bool(cd.get("sparse", False))); ch["miss"] = 0
 
 
 def _predict(ch, h):
@@ -206,13 +281,14 @@ def filter_chains(chains, p):
     keep = []
     for ch in chains:
         n = len(ch["z"])
-        if n < p.min_chain_slices:
+        if n < _min_slices(ch, p):
             continue
         bx, by = _axis(ch)
         lean = math.degrees(math.atan(math.hypot(bx[0], by[0])))
         if lean > p.max_lean_deg:
             continue
         ch["lean_deg"] = lean
+        ch["frac_sparse"] = _frac_sparse(ch)
         ch["r_med"] = float(np.median(ch["r"]))
         keep.append(ch)
     out = []
@@ -310,41 +386,121 @@ def _dbh_from_window(z, r, arc, rm, lo, hi, p):
     return use, flags
 
 
-def measure_stem(ch, xyz_n, p):
+def fit_dbh_perpendicular(xyz_n, base_xy, axis, s_lo, s_hi, r_guess, p):
+    """Circulo no plano perpendicular ao eixo do tronco. Pontos a menos de max(3 r_guess, 0,10) m do eixo, com
+    coordenada ao longo do eixo (a partir da base no chao, z = 0) em [s_lo, s_hi], projetados no plano
+    perpendicular. Retorna (raio em m ou None, arco em graus)."""
+    axis = np.asarray(axis, float)
+    axis = axis / np.linalg.norm(axis)
+    base = np.array([base_xy[0], base_xy[1], 0.0])
+    rel = xyz_n - base
+    s = rel @ axis
+    sel = (s >= s_lo) & (s <= s_hi)
+    rel, s = rel[sel], s[sel]
+    perp = rel - s[:, None] * axis
+    sel = np.linalg.norm(perp, axis=1) < max(3.0 * r_guess, 0.10)
+    perp = perp[sel]
+    if len(perp) < p.min_inliers:
+        return None, 0.0
+    a = np.cross(axis, [0.0, 0.0, 1.0])
+    if np.linalg.norm(a) < 1e-9:
+        a = np.array([1.0, 0.0, 0.0])
+    a /= np.linalg.norm(a)
+    b = np.cross(axis, a)
+    xy = np.column_stack([perp @ a, perp @ b])
+
+    def arco(cx, cy, r):
+        d = np.hypot(xy[:, 0] - cx, xy[:, 1] - cy)
+        inl = np.abs(d - r) < p.ransac_tolerance
+        if not inl.any():
+            return 0.0
+        ang = np.degrees(np.arctan2(xy[inl, 1] - cy, xy[inl, 0] - cx)) % 360
+        return 10.0 * len(np.unique((ang // 10).astype(int)))
+
+    def sensato(cx, cy, r):
+        # o circulo precisa ficar em torno do eixo e ter raio parecido com o da fatia horizontal corrigida;
+        # senao e raiz, vizinho ou ruido, e o chamador cai no valor horizontal x cos(inclinacao)
+        return math.hypot(cx, cy) <= max(0.6 * r_guess, 0.04) and 0.6 * r_guess <= r <= 1.6 * r_guess
+
+    circ = ransac_circle(xy, p, np.random.default_rng(0))
+    if circ is not None and sensato(circ["x"], circ["y"], circ["r"]):
+        return float(circ["r"]), float(circ["arc"])
+    try:
+        cx, cy, r = _refine(xy, 0.0, 0.0, r_guess)
+    except Exception:
+        return None, 0.0
+    if not (p.r_min <= r <= p.r_max) or not sensato(cx, cy, r):
+        return None, 0.0
+    return float(r), arco(cx, cy, r)
+
+
+def measure_stem(ch, xyz_n, p, dtm=None, chao=None):
     """DAP (cm), altura de medicao, altura, qualidade e flags de um fuste."""
     z = np.array(ch["z"]); r = np.array(ch["r"]); rm = np.array(ch["rmse"]); arc = np.array(ch["arc"])
     flags = []
+    bx, by = _axis(ch)
+    ax3 = np.array([bx[0], by[0], 1.0]); ax3 /= np.linalg.norm(ax3)
+    lean = float(ch["lean_deg"])
+    tilted = lean >= p.tilt_min_deg
+    cl = math.cos(math.radians(lean)) if tilted else 1.0
     h_meas = p.dbh_height
     z_root = np.nan
     if p.adaptive_dbh:
         z_root = _root_zone_top(z, r, p)
         if np.isfinite(z_root):
-            h_meas = max(p.dbh_height, z_root + p.root_margin)
+            h_meas = max(p.dbh_height, z_root / cl + p.root_margin)
     adjusted = h_meas > p.dbh_height + p.root_flag_tol
+    hv = h_meas * cl  # altura vertical correspondente (h_meas e a distancia ao longo do eixo quando inclinado)
     if adjusted:
         flags.append("ROOT_ADJUSTED")
-        use, f2 = _dbh_from_window(z, r, arc, rm, h_meas, h_meas + p.dbh_window, p)
+        use, f2 = _dbh_from_window(z, r, arc, rm, hv, hv + p.dbh_window * cl, p)
     else:
-        use, f2 = _dbh_from_window(z, r, arc, rm, h_meas - p.dbh_halfwindow, h_meas + p.dbh_halfwindow, p)
+        use, f2 = _dbh_from_window(z, r, arc, rm, hv - p.dbh_halfwindow * cl, hv + p.dbh_halfwindow * cl, p)
     if h_meas > p.max_dbh_height:
         flags.append("HIGH_DBH_HEIGHT")
     if use is None:
         # sem fatia perto da altura de medicao: usa a mais proxima, mas so sem ser silencioso
-        k = int(np.argmin(np.abs(z - h_meas)))
+        k = int(np.argmin(np.abs(z - hv)))
         use = np.zeros(len(z), bool); use[k] = True
         f2 = []
         flags.append("NO_SLICE_AT_DBH")
-        if abs(z[k] - h_meas) > p.max_dbh_offset:
+        if abs(z[k] - hv) > p.max_dbh_offset:
             flags.append("DBH_EXTRAPOLATED")
     flags += f2
     sel = use
     r_sel = r[sel]
     dbh_cm = 200.0 * float(np.median(r_sel))
     cv = float(np.std(r_sel) / np.mean(r_sel)) if len(r_sel) > 1 else np.nan
-    bx, by = _axis(ch)
+    if tilted:
+        # DAP perpendicular ao eixo (a fatia horizontal de um tronco inclinado e uma elipse)
+        if adjusted:
+            s_lo, s_hi = h_meas, h_meas + p.dbh_window
+        else:
+            s_lo, s_hi = h_meas - p.dbh_halfwindow, h_meas + p.dbh_halfwindow
+        rp, arc_p = fit_dbh_perpendicular(xyz_n, (bx[1], by[1]), ax3, s_lo, s_hi,
+                                          float(np.median(r_sel)) * cl, p)
+        if rp is not None:
+            dbh_cm = 200.0 * rp
+            flags.append("TILT_CORRECTED")
+            if arc_p < 180 and "LOW_ARC" not in flags:
+                flags.append("LOW_ARC")
+        else:
+            dbh_cm *= cl
+            flags += ["TILT_CORRECTED", "LOW_ARC"]
+    # x,y: eixo na altura vertical h_meas (como antes; usar h_meas*cos(lean) move a posicao ate ~0,1 m e desfaz pareamentos)
     zm = float(np.clip(h_meas, z.min(), z.max()))
     x, y = float(np.polyval(bx, zm)), float(np.polyval(by, zm))
-    height, height_occ = _stem_height(xyz_n, bx, by, zm, z.max(), p)
+    info = {}
+    height, height_occ = _stem_height(xyz_n, bx, by, zm, z.max(), p, dtm=dtm if getattr(p, "height_from_base", True) else None, info=info)
+    if info.get("estimated"):
+        flags.append("HEIGHT_ESTIMATED")
+    estimated_review = bool(info.get("review"))
+    ground_unmeasured = False
+    if chao is not None:
+        bxy = (float(np.polyval(bx, 0.0)), float(np.polyval(by, 0.0)))
+        ground_unmeasured = not chao(*bxy)
+        if ground_unmeasured:
+            flags.append("GROUND_UNMEASURED")
     q_n = min(1.0, len(z) / 8.0)
     q_fit = max(0.0, 1.0 - float(np.mean(rm[sel])) / p.max_circle_rmse)
     q_arc = min(1.0, float(np.mean(arc[sel])) / 360.0 / 0.6)
@@ -358,8 +514,10 @@ def measure_stem(ch, xyz_n, p):
         flags.append("LOW_ARC")
     if np.isfinite(cv) and cv > p.stable_cv:
         flags.append("UNSTABLE_RADIUS")
+    if ch.get("frac_sparse", 0.0) > 0.5:
+        flags.append("LOW_DENSITY")
     fl = set(flags)
-    if (q < p.min_quality or "DBH_EXTRAPOLATED" in fl or "HIGH_DBH_HEIGHT" in fl
+    if (q < p.min_quality or "LOW_DENSITY" in fl or ground_unmeasured or estimated_review or "DBH_EXTRAPOLATED" in fl or "HIGH_DBH_HEIGHT" in fl
             or ("FEW_SLICES" in fl and "LOW_ARC" in fl)):
         flags.append("REVIEW")
     return {
@@ -367,19 +525,33 @@ def measure_stem(ch, xyz_n, p):
         "height_m": height, "height_occ_m": height_occ, "basal_area_m2": math.pi * (dbh_cm / 200.0) ** 2,
         "quality": float(q), "n_slices": int(len(z)), "n_slices_dbh": int(sel.sum()),
         "z_min": float(z.min()), "z_max": float(z.max()),
-        "lean_deg": float(ch["lean_deg"]), "circle_rmse_cm": 100.0 * float(np.mean(rm[sel])),
+        "lean_deg": lean, "lean_az_deg": math.degrees(math.atan2(by[0], bx[0])) % 360.0,
+        "axis_dx": float(ax3[0]), "axis_dy": float(ax3[1]), "axis_dz": float(ax3[2]), "circle_rmse_cm": 100.0 * float(np.mean(rm[sel])),
         "arc_deg": float(np.mean(arc[sel])), "radius_cv": cv, "flags": ";".join(dict.fromkeys(flags)),
         "_bx": bx, "_by": by, "_r": float(np.median(r_sel)),
     }
 
 
-def _stem_height(xyz_n, bx, by, z0, z_chain_top, p):
+def _stem_height(xyz_n, bx, by, z0, z_chain_top, p, dtm=None, info=None):
     """Altura da arvore. Retorna (altura_por_rastreamento, altura_por_ocupacao_antiga).
     Rastreamento: sobe em degraus de track_step, recentrando o eixo na mediana dos pontos do degrau
     (segue fustes tortos e inclinados em vez de extrapolar a reta ajustada em 0,5 a 4 m). Para quando ha lacuna
-    maior que height_gap. A altura e o percentil height_pct dos pontos do ultimo trecho ocupado."""
+    maior que height_gap. A altura e o percentil height_pct dos pontos do ultimo trecho ocupado.
+    Com `dtm`, a altura e medida a partir do solo na base do eixo (x,y em z=0): topo - dtm(base), e nao ponto a ponto.
+    Se o rastreio para e ha pontos acima dele a menos de height_radius do eixo prolongado (copa), a altura vira o
+    percentil height_pct desses pontos e `info["estimated"]` = True."""
+    info = info if info is not None else {}
+    bxy = (float(np.polyval(bx, 0.0)), float(np.polyval(by, 0.0)))
+
+    def desloc(xt, yt):  # normalizado -> acima do solo da base
+        if dtm is None:
+            return 0.0
+        return float(dtm(np.array([xt]), np.array([yt]))[0] - dtm(np.array([bxy[0]]), np.array([bxy[1]]))[0])
     cx = float(np.polyval(bx, z0)); cy = float(np.polyval(by, z0))
-    box = (np.abs(xyz_n[:, 0] - cx) < p.track_box) & (np.abs(xyz_n[:, 1] - cy) < p.track_box) & (xyz_n[:, 2] >= z0 - 0.1)
+    # a caixa acompanha o eixo ajustado (tronco inclinado sai da caixa fixa na base)
+    zc_ = np.maximum(xyz_n[:, 2], z0)
+    box = ((np.abs(xyz_n[:, 0] - np.polyval(bx, zc_)) < p.track_box) & (np.abs(xyz_n[:, 1] - np.polyval(by, zc_)) < p.track_box)
+           & (xyz_n[:, 2] >= z0 - 0.1))
     pts = xyz_n[box]
     if len(pts) == 0:
         return np.nan, np.nan
@@ -400,6 +572,8 @@ def _stem_height(xyz_n, bx, by, z0, z_chain_top, p):
                 if gap > gb:
                     break
         h_occ = float(z0 + (top + 1) * p.height_bin) if top >= 0 else np.nan
+        if np.isfinite(h_occ):
+            h_occ += desloc(float(np.polyval(bx, h_occ)), float(np.polyval(by, h_occ)))
     # --- rastreamento
     step = p.track_step
     zl = z0; c = np.array([cx, cy]); slope = np.array([bx[0], by[0]])
@@ -432,15 +606,38 @@ def _stem_height(xyz_n, bx, by, z0, z_chain_top, p):
             c = pred; gap += step
             if gap > p.height_gap:
                 break
-    return (float(top_z) if np.isfinite(top_z) else np.nan), h_occ
+    if not np.isfinite(top_z):
+        return np.nan, h_occ
+    z_tr = hist_c[-1][0]  # topo do trecho rastreado
+    c_top = hist_c[-1][1]
+    # copa: pontos acima do rastreio, perto do eixo prolongado
+    up = pts[(pts[:, 2] > z_tr) & (pts[:, 2] <= z_tr + p.height_crown_max)]
+    if len(up):
+        axc = c_top + slope * (up[:, 2] - z_tr)[:, None]
+        perto = np.hypot(up[:, 0] - axc[:, 0], up[:, 1] - axc[:, 1]) <= p.height_radius
+        up = up[perto]
+        # continuidade vertical a partir do ultimo degrau: corta no primeiro vao maior que height_gap
+        zs = np.sort(up[:, 2])
+        ok = np.diff(np.concatenate([[z_tr], zs])) <= p.height_gap
+        if len(zs) and not ok.all():
+            up = up[up[:, 2] < zs[int(np.argmin(ok))]]
+        if len(up) >= p.height_min_points:
+            zc = float(np.percentile(up[:, 2], p.height_pct))
+            if zc > top_z:
+                info["estimated"] = True
+                if zc - top_z > 2.0:
+                    info["review"] = True
+                k = int(np.argmax(up[:, 2]))
+                return zc + desloc(up[k, 0], up[k, 1]), h_occ
+    return float(top_z) + desloc(c_top[0], c_top[1]), h_occ
 
 
-def detect_stems(xyz_n, p, seed=0):
+def detect_stems(xyz_n, p, seed=0, dtm=None, chao=None):
     """Pipeline completo de fustes. xyz_n: (N,3) com z = altura acima do solo."""
     chains = build_chains(xyz_n, p, seed)
     n_raw = len(chains)
     chains = filter_chains(chains, p)
-    stems = [measure_stem(c, xyz_n, p) for c in chains]
+    stems = [measure_stem(c, xyz_n, p, dtm=dtm, chao=chao) for c in chains]
     stems.sort(key=lambda s: (s["x"], s["y"]))
     for i, s in enumerate(stems, 1):
         s["stem_id"] = i

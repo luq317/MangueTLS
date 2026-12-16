@@ -3,10 +3,12 @@
 
 Fluxo: abrir (voxel 0,02) -> recorte pelo poligono de referencia (UTM) -> solo -> detectar -> exportar, sem correcoes
 manuais, com o padrao do app (ground_regional_tol = 0,6). Avaliacao: avalia_unico.py da Etapa 2 (pareamento 0,4 m).
-Numeros congelados em 10/12/2026 (macOS, Python 3.11); espelham Bancada/etapa3/baseline_app.md.
+Numeros congelados em 15/12/2026 (macOS, Python 3.11) com os padroes do pacote 2 (root_margin 0,30, tilt_min_deg 10,
+max_lean_deg 40; o app usa Params padrao); recongelado em 15/12/2026 com o pacote 3 (edge_buffer 2,0, filtro esparso,
+altura do chao sob a base, height_gap 1,5, copa); antes (10/12): ver Bancada/etapa3/baseline_app.md.
 Portao agregado: recall >= 0,815 e RMSE de DAP <= 4,4 cm, avaliado pela MEDIA de 3 sementes do RANSAC (0, 1, 2),
 decisao do Lucas em 10/12/2026: o recall da I2 oscila com a semente (ver Bancada/etapa3/diagnostico_i2.md) e a semente 0
-sozinha (recall 0,810, 149/184) reprova por 1 arvore. Esperado: recall medio ~0,824, RMSE ~3,82 cm.
+sozinha (recall 0,810, 149/184) reprova por 1 arvore. Esperado (pacote 3): recall medio ~0,85, RMSE ~3,6 cm.
 O teste por parcela segue fixo na semente 0 (padrao do app, deterministica).
 """
 import os
@@ -23,11 +25,11 @@ pytestmark = [pytest.mark.dados_reais,
 
 # (recall das vivas, RMSE do DAP em cm, vivas, pareadas, n do DAP, FP)
 APP = {
-    "F2_2023": (0.91892, 5.27076, 37, 34, 26, 44),
-    "F2_2024": (0.78000, 2.81323, 50, 39, 21, 6),
-    "H2": (0.76923, 1.42292, 26, 20, 19, 6),
-    "I2": (0.52000, 4.65170, 25, 13, 12, 5),
-    "F3": (0.93478, 2.95359, 46, 43, 43, 27),
+    "F2_2023": (0.89189, 4.51099, 37, 33, 24, 59),
+    "F2_2024": (0.84000, 2.86589, 50, 42, 23, 6),
+    "H2": (0.80769, 2.20545, 26, 21, 19, 6),
+    "I2": (0.64000, 3.88935, 25, 16, 15, 8),
+    "F3": (0.95652, 3.62395, 46, 44, 44, 24),
 }
 PORTAO_RECALL, PORTAO_RMSE = 0.815, 4.4
 
@@ -47,7 +49,7 @@ def _fluxo_app(parcela, tmp_path, seed=0):
     import mangue_app.sessao as ms
     orig = ms.detect_stems
     if seed:
-        ms.detect_stems = lambda xyz, p, seed_=0: orig(xyz, p, seed)
+        ms.detect_stems = lambda xyz, p, seed_=0, **kw: orig(xyz, p, seed, **kw)
     try:
         return _fluxo_app_(parcela, tmp_path)
     finally:

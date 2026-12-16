@@ -24,8 +24,9 @@ import pandas as pd
 
 from . import __version__
 from .config import Params
-from .ground import build_dtm, normalize_height
+from .ground import build_dtm, chao_medido, normalize_height
 from .io_clouds import read_cloud, write_labeled_las
+from .arvores import agrupar_fustes, tabela_arvores
 from .plot_metrics import aggregate, hull_area, inside, polygon_area
 from .preprocess import preprocess
 from .stems import detect_stems, label_points
@@ -46,13 +47,15 @@ def run(input_path, out_dir, plot_id="plot", plot_area=None, polygon=None, param
     xyz, rep_pre = preprocess(xyz, p)
     log(f"      {rep_pre}")
     log("[3/7] Solo e normalizacao de altura")
-    dtm, rep_g, _ = build_dtm(xyz, p)
+    dtm, rep_full, grade = build_dtm(xyz, p)
+    chao = lambda x, y: chao_medido(rep_full, grade, x, y, p.ground_base_radius)
+    rep_g = {k: v for k, v in rep_full.items() if k != "medidas"}  # a mascara nao vai para log nem run.json
     zn, keep = normalize_height(xyz, dtm, p)
     xyz, zn = xyz[keep], zn[keep]
     xyz_n = np.column_stack([xyz[:, 0], xyz[:, 1], zn])
     log(f"      {rep_g}")
     log("[4/7] Fustes em varias fatias")
-    stems, rep_s = detect_stems(xyz_n, p, seed)
+    stems, rep_s = detect_stems(xyz_n, p, seed, dtm=dtm, chao=chao)
     log(f"      {rep_s}")
 
     poly = None
@@ -71,9 +74,11 @@ def run(input_path, out_dir, plot_id="plot", plot_area=None, polygon=None, param
 
         area = hull_area(xyz[:, :2])
         log(f"      AVISO: sem --plot-area nem --plot-polygon; usando a area do fecho convexo ({area:.1f} m2).")
-    df = pd.DataFrame([{k: v for k, v in s.items() if not k.startswith("_")} for s in stems])
-    if len(df) == 0:
+    df_full = pd.DataFrame(stems)
+    if len(df_full) == 0:
         raise RuntimeError("Nenhum fuste detectado. Revise slice_min, ransac_tolerance, min_arc_deg e a nuvem.")
+    df = df_full[[c for c in df_full.columns if not c.startswith("_")]].copy()
+    df["arvore_id"] = agrupar_fustes(df_full, p.multi_stem_dist, p.slice_min).to_numpy()
     if poly is not None:
         df = df[inside(poly, df["x"], df["y"])].reset_index(drop=True)
         stems = [s for s in stems if s["stem_id"] in set(df["stem_id"])]
@@ -88,6 +93,7 @@ def run(input_path, out_dir, plot_id="plot", plot_area=None, polygon=None, param
     ])
     review = df[df["flags"].str.len() > 0].sort_values("quality")
     df.to_csv(out / "stems.csv", index=False, float_format="%.4f")
+    tabela_arvores(df).to_csv(out / "arvores.csv", index=False, float_format="%.4f")
     summ.to_csv(out / "plot_summary.csv", index=False, float_format="%.4f")
     review.to_csv(out / "review_list.csv", index=False, float_format="%.4f")
 

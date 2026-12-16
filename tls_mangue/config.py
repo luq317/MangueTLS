@@ -17,8 +17,9 @@ class Params:
     ground_percentile: float = 5.0  # percentil baixo de z por celula (evita pneumatoforos e raizes)
     ground_min_points: int = 5      # pontos minimos por celula para a celula contar
     ground_spike_tol: float = 0.25  # m. Celulas que desviam da mediana local alem disso viram lacuna
-    ground_regional_tol: float = 0.0  # m. Filtro regional do solo (0 = desligado; o viewer usa 0,6)
+    ground_regional_tol: float = 0.6  # m. Filtro regional do solo (0 = desligado)
     ground_regional_cells: int = 9    # janela (celulas) da mediana regional
+    ground_base_radius: float = 0.5  # m. Raio em torno da base da arvore onde precisa haver solo medido (senao GROUND_UNMEASURED)
     ground_smooth_cells: int = 3    # suavizacao (em celulas) aplicada so as celulas preenchidas
     below_ground_cut: float = -0.30 # m. Pontos abaixo disso (reflexo na agua) sao descartados
 
@@ -38,15 +39,22 @@ class Params:
     min_arc_deg: float = 120.0      # arco minimo visto do circulo (bins de 10 graus)
     max_circle_rmse: float = 0.015  # m
     max_inner_fraction: float = 0.25  # fracao maxima de pontos dentro de 0,6 r (rejeita blocos densos)
+    edge_buffer: float = 2.0        # m. Faixa alem do recorte em que se detecta (so conta a arvore com centro dentro)
+    sparse_min_points: int = 40     # aglomerados com menos pontos que isso na fatia sao "esparsos"
+    min_arc_sparse_deg: float = 60.0  # arco minimo para circulos de aglomerados esparsos
 
     # ---- 4. Ligacao entre fatias e raizes-escora ----
     link_dist: float = 0.15         # m. Deslocamento horizontal maximo entre fatias
     max_gap_slices: int = 2         # fatias consecutivas sem circulo toleradas
     min_chain_slices: int = 6       # fatias minimas por fuste
-    max_lean_deg: float = 40.0      # inclinacao maxima do eixo
+    min_chain_slices_sparse: int = 4  # fatias minimas quando a maioria dos circulos da cadeia e esparsa (LOW_DENSITY)
+    max_lean_deg: float = 40.0      # inclinacao maxima do eixo (60 ainda nao e suportado pelos dados: ver docs/VALIDACAO_PACOTES.md)
+    tilt_link_max_deg: float = 40.0  # graus. Limite do elo da 2a passada de cadeias inclinadas: usa min(max_lean_deg, este); max_lean_deg segue como filtro de aceitacao
+    tilt_min_deg: float = 10.0      # graus. A partir daqui o DAP e medido perpendicular ao eixo (abaixo: horizontal, como antes)
     root_attach_margin: float = 0.12  # m. Margem para considerar que uma cadeia encosta no tronco
     root_radius_ratio: float = 1.5  # o tronco precisa ter raio >= esta razao x o da cadeia candidata a raiz
     root_extrapolate: float = 1.5   # m. Quanto o eixo da cadeia candidata a raiz e prolongado para cima
+    multi_stem_dist: float = 0.5    # m. Fustes com bases mais proximas que isso formam uma arvore
     merge_radius: float = 0.12      # m. Cadeias mais proximas que isso sao duplicatas
 
     # ---- 5. DAP (altura de medicao adaptativa) ----
@@ -54,7 +62,7 @@ class Params:
     adaptive_dbh: bool = True       # True: mede acima da raiz mais alta quando ela passa de dbh_height
     stable_window: int = 4          # fatias do topo usadas como referencia de raio estavel
     root_ratio: float = 1.25        # raio > root_ratio x raio de referencia indica zona de raiz
-    root_margin: float = 0.10       # m. Folga acima da zona de raiz
+    root_margin: float = 0.30       # m. Folga acima da zona de raiz
     root_min_slices: int = 2        # fatias consecutivas, a partir da base, com raio alargado para valer como raiz
     root_flag_tol: float = 0.05     # m. So marca ROOT_ADJUSTED se a medicao subiu mais que isso acima de dbh_height
     max_dbh_height: float = 2.5     # m. Acima disso a medicao e marcada HIGH_DBH_HEIGHT
@@ -68,7 +76,9 @@ class Params:
     # ---- 6. Altura total ----
     height_radius: float = 0.60     # m. Raio horizontal em torno do eixo para procurar o topo
     height_bin: float = 0.10        # m
-    height_gap: float = 0.75        # m. Lacuna vertical maxima tolerada ao subir pelo fuste
+    height_gap: float = 0.6         # m. Lacuna vertical maxima tolerada ao subir pelo fuste
+    height_from_base: bool = True   # altura medida do solo sob a base do eixo (False: z normalizado ponto a ponto)
+    height_crown_max: float = 0.0   # m. Opcional, desligado (0): maximo acima do ultimo degrau rastreado onde a copa estima a altura (HEIGHT_ESTIMATED)
     height_min_points: int = 3      # pontos minimos por bin (altura antiga, por ocupacao)
     track_step: float = 0.25        # m. Degrau do rastreamento do fuste para cima
     track_radius: float = 0.30      # m. Raio em torno do eixo previsto para aceitar pontos do degrau

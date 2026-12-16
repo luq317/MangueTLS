@@ -6,7 +6,7 @@ title: MangueTLS
 
 **DAP, altura, densidade e área basal de parcelas de manguezal a partir de nuvens de laser scanner terrestre (TLS).** Abre no navegador, roda só no seu computador e deixa você conferir e corrigir cada árvore.
 
-> **Versão de teste (0.4.0b1).** Toda árvore precisa ser conferida na tela. Leia as [limitações](LIMITACOES.md).
+> **Versão de teste (0.4.0b2).** Toda árvore precisa ser conferida na tela. Leia as [limitações](LIMITACOES.md).
 
 ## Baixar
 

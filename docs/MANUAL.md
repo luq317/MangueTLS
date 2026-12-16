@@ -47,7 +47,7 @@ Mac com processador Intel ainda não tem instalador. Nesse caso, use o [código-
 
 Ao abrir, aparece uma **janela preta** (Windows) ou uma janela do **Terminal** (Mac), e o navegador abre sozinho na página do MangueTLS. A janela preta é o programa: **deixe-a aberta enquanto trabalha**. Fechar a janela encerra o MangueTLS.
 
-O programa roda só no seu computador. O endereço da página é algo como `http://127.0.0.1:8765/tela/0.4.0b1/`. Se o navegador não abrir sozinho, copie o endereço que aparece na janela preta e cole no Chrome, Edge ou Firefox.
+O programa roda só no seu computador. O endereço da página é algo como `http://127.0.0.1:8765/tela/0.4.0b2/`. Se o navegador não abrir sozinho, copie o endereço que aparece na janela preta e cole no Chrome, Edge ou Firefox.
 
 ![Tela inicial](img/manual/01_tela_inicial.jpg)
 
@@ -109,7 +109,7 @@ Clique em **Colorir pela altura acima do solo** para conferir: o chão deve fica
 
 ## 7. Passo 5: árvores e DAP
 
-Clique em **Detectar troncos e medir o DAP**. O programa procura troncos em várias alturas, descarta raízes-escora e mede o DAP. Quando a raiz mais alta passa de 1,30 m, o DAP é medido logo acima dela.
+Clique em **Detectar troncos e medir o DAP**. O programa procura troncos em várias alturas, descarta raízes-escora e mede o DAP. Quando a raiz mais alta passa de 1,30 m, o DAP é medido 0,30 m acima dela. Árvores com marca de baixa confiança aparecem em laranja na vista 3D; veja as [limitações](LIMITACOES.md).
 
 ![Árvores detectadas](img/manual/08_arvores_detectadas.jpg)
 
@@ -126,6 +126,9 @@ Cada árvore aparece na vista 3D (quadrado branco e eixo do tronco) e numa linha
 | **Erro** | erro do ajuste do círculo |
 | **Raiz** | `R` quando o DAP foi medido acima de raízes-escora |
 | **Qual.** | nota geral de qualidade, de 0 a 1 |
+| **Conf.** | `! baixa` (laranja) quando há poucos pontos no tronco ou a medida foi marcada para revisão |
+| **Chão** | `não` quando o solo sob a árvore foi só interpolado, não medido |
+| **Alt. est.** | `sim` quando a altura veio da copa e não do tronco seguido até o topo (só com a estimativa pela copa ligada; no padrão fica sempre `não`) |
 
 Clique no título de uma coluna para ordenar. Ordene por **Arco**, **Erro** ou **Qual.** para conferir primeiro as árvores mais duvidosas.
 
@@ -141,7 +144,10 @@ Com uma ou mais árvores selecionadas (**Laço** seleciona várias de uma vez):
 - **Remover**: tira um falso tronco (raiz, galho, ruído). **Restaurar** traz de volta;
 - **Remedir DAP**: mede de novo na altura escolhida em **Altura (m)**;
 - **Adicionar > Clicar no tronco**: inclui uma árvore que o programa não achou. Use a **faixa de altura** da vista 3D para esconder a copa e ver os troncos. Se souber o DAP, digite antes de clicar;
+- **Juntar troncos**: com dois ou mais troncos selecionados, junta todos numa só árvore (por exemplo, uma árvore que se divide perto do chão e foi contada como duas). **Separar tronco**: tira o tronco selecionado da árvore dele e o transforma numa árvore própria. Os dois botões podem ser desfeitos com **Desfazer**;
 - **Desfazer**: volta a última correção, sem limite nesta sessão.
+
+Ao exportar, além de `arvores_corrigidas.csv` (uma linha por tronco), o programa grava `arvores_por_arvore.csv`, com uma linha por árvore: o DAP de cada tronco (`dbhs_cm`, separados por `;`), a área basal somada dos troncos e o DAP equivalente (raiz da soma dos quadrados dos DAPs, que dá a mesma área basal de todos os troncos juntos).
 
 Escreva seu nome em **Quem corrige**: ele fica registrado no histórico de correções.
 

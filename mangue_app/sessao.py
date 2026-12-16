@@ -9,10 +9,11 @@ from matplotlib.path import Path as MplPath
 
 from .registro import Cronometro, interpreta_linha
 from tls_mangue.config import Params
+from tls_mangue.arvores import agrupar_fustes, tabela_arvores
 from tls_mangue.io_clouds import read_cloud, thin_voxel
 from tls_mangue.preprocess import preprocess
-from tls_mangue.ground import build_dtm, normalize_height
-from tls_mangue.stems import detect_stems, _stem_height
+from tls_mangue.ground import build_dtm, chao_medido, normalize_height
+from tls_mangue.stems import detect_stems, _stem_height, fit_dbh_perpendicular
 
 log = logging.getLogger("mangue_app")
 
@@ -151,13 +152,13 @@ def desloca_estado(d, dx, dy):
     return d
 
 
-ORDENAVEIS = ("stem_id", "sp", "cond", "dbh_cm", "height_m", "quality", "arc_deg", "circle_rmse_cm", "raiz")
+ORDENAVEIS = ("stem_id", "sp", "cond", "dbh_cm", "height_m", "quality", "arc_deg", "circle_rmse_cm", "raiz", "confianca", "chao_medido", "altura_estimada")
 
 
 class Sessao:
     def __init__(self):
         # padroes de teste em manguezal: nuvem a 2 cm, cadeia minima de 5 fatias, arco minimo 90 graus (mesmos dos testes em F2, H2, I2 e F3)
-        self.p = Params(voxel_size=0.02, min_chain_slices=5, min_arc_deg=90.0, ground_regional_tol=0.6)
+        self.p = Params(voxel_size=0.02, min_chain_slices=5, min_arc_deg=90.0)
         self.path = None
         self.origin = np.zeros(3)
         self.raw = None          # (N,3) local (origem subtraida)
@@ -416,7 +417,7 @@ class Sessao:
     def solo(self, progress=None):
         progress = progress or (lambda f, msg="": None)
         p = self.p
-        m = self.mask(self.raw, margin=1.0)
+        m = self.mask(self.raw, margin=p.edge_buffer + 1.0)
         xyz = self.raw[m].astype(np.float64)
         if len(xyz) < 1000:
             raise ErroSessao("Poucos pontos dentro do recorte. Ajuste o recorte para cobrir a parcela.", 422)
@@ -427,7 +428,8 @@ class Sessao:
                              "Confira o recorte e o voxel.", 422)
         progress(0.4, "Calculando o modelo digital do terreno (MDT)")
         try:
-            dtm, rep_g, _ = build_dtm(xyz, p)
+            dtm, rep_full, grade = build_dtm(xyz, p)
+            rep_g = {k: v for k, v in rep_full.items() if k != "medidas"}  # a mascara nao vai para o JSON da tela
         except (RuntimeError, ValueError) as e:
             raise ErroSessao("Nao foi possivel estimar o solo neste recorte: quase nao ha pontos do chao (a nuvem nao alcancou o chao ou o recorte esta fora da parcela). "
                              "Mova ou aumente o recorte, ou confira o voxel. Detalhe: " + str(e), 422)
@@ -437,6 +439,7 @@ class Sessao:
         self.xyz_ground = xyz
         self.xyz_n = np.column_stack([xyz[:, 0], xyz[:, 1], zn])
         self.dtm = dtm
+        self.chao = lambda x, y: chao_medido(rep_full, grade, x, y, p.ground_base_radius)
         self.lacuna_solo = self._lacuna_solo()
         self.report = dict(pre=rep_pre, ground=rep_g)
         self.solo_pendente = False
@@ -500,9 +503,9 @@ class Sessao:
             raise ErroSessao("Rode o solo antes de detectar os troncos.", 409)
         (progress or (lambda f, msg="": None))(0.1, "Detectando fustes e medindo o DAP")
         self._empilhar()
-        m = self.mask(self.xyz_n, margin=0.5)
+        m = self.mask(self.xyz_n, margin=self.p.edge_buffer)
         try:
-            stems, rep = detect_stems(self.xyz_n[m], self.p)
+            stems, rep = detect_stems(self.xyz_n[m], self.p, dtm=self.dtm, chao=getattr(self, "chao", None))
         except (RuntimeError, ValueError):
             self._desfazer.pop()  # nada mudou
             raise ErroSessao(MSG_ZERO_FUSTES, 422)
@@ -516,6 +519,7 @@ class Sessao:
         for i, s in enumerate(keep, 1):
             s = dict(s); s["stem_id"] = i; s.update(sp="?", cond="?", deleted=False, origem="auto")
             self.stems.append(s)
+        self._garante_arvore_id()
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="detectar", n=len(self.stems)))
         return rep
 
@@ -526,6 +530,9 @@ class Sessao:
         """Refaz o DAP do fuste a altura h (m) com as fatias de +-5 cm em torno do eixo."""
         self.garantir_solo()
         s = self.stems[sid - 1]
+        lean = s.get("lean_deg")
+        if lean is not None and lean == lean and lean >= self.p.tilt_min_deg and len(s.get("_bx", ())) >= 2 and s.get("axis_dz"):
+            return self._remedir_inclinado(s, sid, h, float(lean))
         cx0, cy0 = self._axis_xy(s, h) if s["origem"] == "auto" else (s["x"], s["y"])
         P = self.xyz_n
         rmax = max(0.35, 2.2 * s["_r"] + 0.1)
@@ -541,9 +548,48 @@ class Sessao:
             s["origem"] = "auto+remedido"
         drop = {"REVIEW", "NO_SLICE_AT_DBH", "DBH_EXTRAPOLATED", "HIGH_DBH_HEIGHT", "ROOT_ADJUSTED"}
         s["flags"] = ";".join(f for f in s["flags"].split(";") if f and f not in drop)
+        if {"GROUND_UNMEASURED", "LOW_DENSITY"} & set(s["flags"].split(";")):
+            s["flags"] += ";REVIEW"
         s["quality"] = max(s["quality"], 0.6)
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="remedir", id=sid, h=h, dbh_antes=round(old, 2), dbh_depois=round(200 * r, 2)))
         return dict(dbh=200 * r, rmse_cm=100 * rmse, arc=arc)
+
+    def _remedir_inclinado(self, s, sid, h, lean):
+        """Tronco inclinado (lean >= tilt_min_deg): h e a distancia ao longo do eixo e o circulo e ajustado no plano perpendicular a ele
+        (mesma regra do motor). Se o ajuste perpendicular for recusado, usa o circulo horizontal vezes cos(inclinacao)."""
+        cl = math.cos(math.radians(lean))
+        ax = np.array([s["axis_dx"], s["axis_dy"], s["axis_dz"]], float)
+        bx, by = s["_bx"], s["_by"]
+        P = self.xyz_n
+        fallback = False
+        rp, arc = fit_dbh_perpendicular(P, (float(np.polyval(bx, 0.0)), float(np.polyval(by, 0.0))), ax, h - 0.05, h + 0.05, s["_r"] * cl, self.p)
+        if rp is None:
+            cx0, cy0 = self._axis_xy(s, h)
+            rmax = max(0.35, 2.2 * s["_r"] + 0.1)
+            m = (np.abs(P[:, 2] - h * cl) <= 0.05) & (np.hypot(P[:, 0] - cx0, P[:, 1] - cy0) <= rmax)
+            fit = fit_circle(P[m][:, :2])
+            if fit is None or not (0.012 <= fit[2] <= 0.45) or fit[4] < 90:
+                return None
+            rp, arc = fit[2] * cl, fit[4]
+            fallback = True
+            rmse_h = 100 * fit[3] * cl
+        if not (0.012 <= rp <= 0.45):
+            return None
+        cx, cy = self._axis_xy(s, h)
+        self._empilhar()
+        old = s["dbh_cm"]
+        s.update(x=cx, y=cy, dbh_cm=200 * rp, dbh_height_m=float(h), basal_area_m2=math.pi * rp ** 2, arc_deg=arc, _r=rp / cl)  # _r fica horizontal (como no motor)
+        if fallback:
+            s["circle_rmse_cm"] = rmse_h
+        if s["origem"] == "auto":
+            s["origem"] = "auto+remedido"
+        drop = {"REVIEW", "NO_SLICE_AT_DBH", "DBH_EXTRAPOLATED", "HIGH_DBH_HEIGHT", "ROOT_ADJUSTED"}
+        s["flags"] = ";".join(dict.fromkeys([f for f in s["flags"].split(";") if f and f not in drop] + ["TILT_CORRECTED"] + (["LOW_ARC"] if fallback else [])))
+        if {"GROUND_UNMEASURED", "LOW_DENSITY"} & set(s["flags"].split(";")):
+            s["flags"] += ";REVIEW"
+        s["quality"] = max(s["quality"], 0.6)
+        self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="remedir", id=sid, h=h, dbh_antes=round(old, 2), dbh_depois=round(200 * rp, 2)))
+        return dict(dbh=200 * rp, rmse_cm=float(s.get("circle_rmse_cm") or float("nan")), arc=arc)
 
     def adicionar(self, x, y, h=1.3, dbh_manual=None):
         self.garantir_solo()
@@ -556,13 +602,20 @@ class Sessao:
             return None
         else:
             cx, cy, r, rmse, arc, n = fit
-        height, hocc = _stem_height(P, [cx], [cy], h, h, self.p)
+        info = {}
+        height, hocc = _stem_height(P, [0.0, cx], [0.0, cy], h, h, self.p, dtm=self.dtm, info=info)
+        flags_m = ["MANUAL"]
+        if info.get("estimated"):
+            flags_m.append("HEIGHT_ESTIMATED")
+        if getattr(self, "chao", None) is not None and not self.chao(cx, cy):
+            flags_m += ["GROUND_UNMEASURED", "REVIEW"]
         self._empilhar()
         sid = len(self.stems) + 1
         s = dict(plot="", x=cx, y=cy, dbh_cm=200 * r, dbh_height_m=float(h), root_zone_top_m=float("nan"), height_m=float(height), height_occ_m=float(hocc),
                  basal_area_m2=math.pi * r ** 2, quality=0.7 if dbh_manual is None else 0.5, n_slices=1, n_slices_dbh=1, z_min=h, z_max=h, lean_deg=0.0,
-                 circle_rmse_cm=100 * rmse if rmse == rmse else float("nan"), arc_deg=arc, radius_cv=float("nan"), flags="MANUAL", stem_id=sid,
-                 _bx=[cx], _by=[cy], _r=r, sp="?", cond="?", deleted=False, origem="manual")
+                 circle_rmse_cm=100 * rmse if rmse == rmse else float("nan"), arc_deg=arc, radius_cv=float("nan"), flags=";".join(flags_m), stem_id=sid,
+                 _bx=[cx], _by=[cy], _r=r, sp="?", cond="?", deleted=False, origem="manual",
+                 arvore_id=self._novo_arvore_id())
         self.stems.append(s)
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="adicionar", id=sid, x=round(cx, 2), y=round(cy, 2), dbh=round(200 * r, 2)))
         return s
@@ -589,6 +642,61 @@ class Sessao:
                     self.log.append(dict(acao=k, id=sid, de=s.get(k), para=v, lote=len(mudam)))
                     s[k] = v
         return len(mudam)
+
+    # ---------- varias fustes por arvore ----------
+    def _novo_arvore_id(self):
+        ids = [int(v) for v in (s.get("arvore_id") for s in self.stems) if v is not None and v == v]
+        return max(ids, default=0) + 1
+
+    def _garante_arvore_id(self):
+        """Todo fuste tem arvore_id. Se nenhum tem (deteccao nova ou projeto antigo), agrupa pela base (agrupar_fustes);
+        se so alguns nao tem (fuste adicionado), cada um ganha um id novo (max+1)."""
+        sem = [s for s in self.stems if s.get("arvore_id") is None or s.get("arvore_id") != s.get("arvore_id")]
+        if not sem:
+            return
+        if len(sem) == len(self.stems):
+            df = pd.DataFrame([{k: s.get(k) for k in ("x", "y", "_bx", "_by")} for s in self.stems])
+            for s, a in zip(self.stems, agrupar_fustes(df, self.p.multi_stem_dist, self.p.slice_min)):
+                s["arvore_id"] = int(a)
+            return
+        for s in sem:
+            s["arvore_id"] = self._novo_arvore_id()
+
+    def juntar(self, ids):
+        """Fustes de ids (stem_id) passam a ser da mesma arvore: todos recebem o menor arvore_id entre eles."""
+        ids = sorted(set(ids))
+        if len(ids) < 2:
+            raise ErroSessao("Escolha pelo menos dois troncos para juntar.", 422)
+        self._garante_arvore_id()
+        alvo = min(int(self.stems[i - 1]["arvore_id"]) for i in ids)
+        if all(self.stems[i - 1]["arvore_id"] == alvo for i in ids):
+            return
+        self._empilhar()
+        de = [int(self.stems[i - 1]["arvore_id"]) for i in ids]
+        for i in ids:
+            self.stems[i - 1]["arvore_id"] = alvo
+        self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="juntar", ids=ids, de=de, para=alvo))
+
+    def separar(self, sid):
+        """O fuste sid vira uma arvore so dele (arvore_id novo = max+1)."""
+        self._garante_arvore_id()
+        s = self.stems[sid - 1]
+        self._empilhar()
+        de = s["arvore_id"]
+        s["arvore_id"] = self._novo_arvore_id()
+        self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="separar", id=sid, de=de, para=s["arvore_id"]))
+
+    def tabela_arvores(self):
+        """Uma linha por arvore (fustes nao removidos), no formato da planilha de arvores."""
+        df = self.tabela()
+        df = df[~df.deleted.astype(bool)] if len(df) else df
+        return tabela_arvores(df, self.p.multi_stem_dist)
+
+    def contagem(self):
+        """(arvores, fustes) entre os nao removidos."""
+        df = self.tabela()
+        df = df[~df.deleted.astype(bool)] if len(df) else df
+        return int(df["arvore_id"].nunique()) if len(df) else 0, int(len(df))
 
     def proximo(self, x, y, tol=0.5):
         best, bd = None, tol
@@ -683,6 +791,7 @@ class Sessao:
                 if k in s:
                     s[k] = np.asarray(s[k], float)
             self.stems.append(s)
+        self._garante_arvore_id()  # projeto antigo (sem arvore_id): recalcula pelo agrupamento
         self.log = _Historico(self, d.get("correcoes", []))
         self.arvores_desatualizadas = bool(d.get("arvores_desatualizadas", False))
         self._desfazer = []
@@ -691,10 +800,17 @@ class Sessao:
 
     # ---------- 5. resumo e exportacao ----------
     def tabela(self):
-        cols = ["stem_id", "sp", "cond", "dbh_cm", "dbh_height_m", "height_m", "basal_area_m2", "quality", "flags", "origem", "deleted", "x", "y", "circle_rmse_cm", "arc_deg"]
+        self._garante_arvore_id()
+        cols = ["stem_id", "arvore_id", "sp", "cond", "dbh_cm", "dbh_height_m", "height_m", "basal_area_m2", "quality", "flags", "origem", "deleted", "x", "y", "circle_rmse_cm", "arc_deg",
+                "lean_deg", "lean_az_deg", "axis_dx", "axis_dy", "axis_dz"]
         df = pd.DataFrame([{k: s.get(k) for k in cols} for s in self.stems], columns=cols)
         if len(df):
             df["x_utm"] = df.x + self.origin[0]; df["y_utm"] = df.y + self.origin[1]
+        # marcas de confianca, derivadas das flags: baixa = esparso (LOW_DENSITY) ou a revisar (REVIEW); chao so interpolado; altura pela copa
+        fl = [set(str(f).split(";")) if isinstance(f, str) else set() for f in df["flags"]]
+        df["confianca"] = ["baixa" if {"LOW_DENSITY", "REVIEW"} & f else "normal" for f in fl]
+        df["chao_medido"] = ["nao" if "GROUND_UNMEASURED" in f else "sim" for f in fl]
+        df["altura_estimada"] = ["sim" if "HEIGHT_ESTIMATED" in f else "nao" for f in fl]
         return df
 
     def tabela_revisao(self, ordenar=None, ordem="asc"):

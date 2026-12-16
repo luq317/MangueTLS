@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -394,3 +395,173 @@ def test_indicadores_qualidade(cli):
             nova = r.json()["arvore"]
             assert nova["arc_deg"] >= 90 and nova["circle_rmse_cm"] >= 0 and nova["raiz"] is False
             break
+
+
+# ---------- tronco inclinado (pacote 2) ----------
+def _sessao_inclinada(lean=30, **kw):
+    from mangue_app.sessao import Sessao
+    from tls_mangue.stems import detect_stems
+    from tests.test_inclinado import _tronco
+    s = Sessao()
+    for k, v in kw.items():
+        setattr(s.p, k, v)
+    s.xyz_n = _tronco(lean)
+    st, _ = detect_stems(s.xyz_n, s.p)
+    assert len(st) == 1
+    d = dict(st[0]); d.update(stem_id=1, sp="?", cond="?", deleted=False, origem="auto")
+    s.stems = [d]
+    return s
+
+
+def test_remedir_inclinado():
+    s = _sessao_inclinada(30)
+    assert s.stems[0]["lean_deg"] >= 10
+    r = s.remedir(1, 1.3)
+    assert r is not None
+    assert abs(r["dbh"] - 30.0) <= 1.5, r
+    assert abs(s.stems[0]["dbh_cm"] - 30.0) <= 1.5
+    assert "TILT_CORRECTED" in s.stems[0]["flags"].split(";")
+    # o motor horizontal daria ~34,6 cm (30/cos 30): a correcao tem de ser claramente menor
+    assert s.stems[0]["dbh_cm"] < 32.5
+    r2 = s.remedir(1, 1.6)
+    assert r2 is not None and abs(r2["dbh"] - 30.0) <= 1.5
+
+
+def test_tabela_traz_eixo():
+    s = _sessao_inclinada(30)
+    t = s.tabela()
+    for c in ("lean_deg", "lean_az_deg", "axis_dx", "axis_dy", "axis_dz"):
+        assert c in t.columns
+    assert t["axis_dz"].iloc[0] > 0
+
+
+def test_restaura_sem_campos_novos():
+    s = _sessao_inclinada(0)
+    est = s.estado()
+    for a in est["arvores"]:
+        for k in ("axis_dx", "axis_dy", "axis_dz", "lean_az_deg", "lean_deg"):
+            a.pop(k, None)
+    from mangue_app.sessao import Sessao
+    s2 = Sessao()
+    s2.restaurar(json.loads(json.dumps(est)))
+    t = s2.tabela()
+    assert len(t) == 1
+    assert pd.isna(t["axis_dz"].iloc[0])  # ausente: o desenho trata como vertical
+    s2.xyz_n = s.xyz_n
+    assert s2.remedir(1, 1.3) is not None
+
+
+def test_remedir_inclinado_50_duas_vezes():
+    s = _sessao_inclinada(50, max_lean_deg=60.0, tilt_link_max_deg=60.0)
+    assert s.stems[0]["lean_deg"] >= 45
+    r1 = s.remedir(1, 1.3)
+    assert r1 is not None and abs(r1["dbh"] - 30.0) <= 1.5
+    r2 = s.remedir(1, 1.3)
+    assert r2 is not None and abs(r2["dbh"] - r1["dbh"]) <= 0.5
+
+
+# ---------------------------------------------------------------- varios fustes por arvore
+
+def test_fustes_tem_arvore_id_apos_detectar(cli):
+    a = arvores(cli)
+    assert all(isinstance(x["arvore_id"], int) and x["arvore_id"] >= 1 for x in a)
+    r = cli.get("/api/resumo").json()
+    assert r["n_fustes"] == len(a) and 1 <= r["n_arvores_ids"] <= len(a)
+    assert r["texto_arvores"] == f'{r["n_arvores_ids"]} árvores ({len(a)} fustes)'
+
+
+def test_juntar_e_separar_com_desfazer(cli):
+    a = arvores(cli)
+    por = {x["stem_id"]: x["arvore_id"] for x in a}
+    s1, s2, s3 = [x["stem_id"] for x in a[:3]]
+    menor = min(por[s1], por[s2])
+    r = cli.post("/api/juntar", json=dict(ids=[s1, s2]))
+    assert r.status_code == 200, r.text
+    novo = {x["stem_id"]: x["arvore_id"] for x in r.json()["arvores"]}
+    assert novo[s1] == novo[s2] == menor
+    assert cli.post("/api/desfazer").status_code == 200
+    assert {x["stem_id"]: x["arvore_id"] for x in arvores(cli)} == por
+    # separar: id novo = max+1
+    r = cli.post("/api/separar", json=dict(id=s3))
+    assert r.status_code == 200, r.text
+    novo = {x["stem_id"]: x["arvore_id"] for x in r.json()["arvores"]}
+    assert novo[s3] == max(por.values()) + 1
+    assert cli.post("/api/desfazer").status_code == 200
+    assert {x["stem_id"]: x["arvore_id"] for x in arvores(cli)} == por
+    assert [c["acao"] for c in correcoes(cli)["correcoes"]].count("juntar") == 0  # desfeito sai do historico
+
+
+def test_juntar_separar_erros(cli):
+    s1 = arvores(cli)[0]["stem_id"]
+    assert cli.post("/api/juntar", json=dict(ids=[s1])).status_code == 422
+    assert cli.post("/api/juntar", json=dict(ids=[s1, 999999])).status_code == 404
+    assert cli.post("/api/separar", json=dict(id=999999)).status_code == 404
+
+
+def test_restaurar_sem_arvore_id_recalcula(cli):
+    s = cli.app.state.estado.exige_projeto().sessao
+    est = s.estado()
+    for a in est["arvores"]:
+        a.pop("arvore_id", None)
+    s.restaurar(est)
+    assert all(isinstance(x.get("arvore_id"), int) for x in s.stems)
+    # arvore adicionada na mao (sem id) ganha id novo em vez de quebrar
+    s.stems[0]["arvore_id"] = None
+    t = s.tabela()
+    assert t["arvore_id"].notna().all()
+    assert len(s.tabela_arvores()) == t["arvore_id"].nunique()
+
+
+def test_marcas_de_confianca_na_revisao(cli):
+    """Colunas confianca, chao_medido e altura_estimada saem das marcas (flags) de cada fuste."""
+    s = cli.app.state.estado.projeto.sessao
+    assert len(s.stems) >= 3
+    s.stems[0]["flags"] = ""
+    s.stems[1]["flags"] = "LOW_DENSITY;REVIEW"
+    s.stems[2]["flags"] = "GROUND_UNMEASURED;REVIEW;HEIGHT_ESTIMATED"
+    for st in s.stems[3:]:
+        st["flags"] = "TILT_CORRECTED"
+    a = {x["stem_id"]: x for x in arvores(cli)}
+    i0, i1, i2 = (s.stems[k]["stem_id"] for k in range(3))
+    assert (a[i0]["confianca"], a[i0]["chao_medido"], a[i0]["altura_estimada"]) == ("normal", "sim", "nao")
+    assert a[i1]["confianca"] == "baixa" and a[i1]["chao_medido"] == "sim"
+    assert (a[i2]["confianca"], a[i2]["chao_medido"], a[i2]["altura_estimada"]) == ("baixa", "nao", "sim")
+    for st in s.stems[3:]:
+        assert a[st["stem_id"]]["confianca"] == "normal"  # inclinacao corrigida sozinha nao baixa a confianca
+
+
+def _sessao_cilindro(x0=3.0, y0=2.0, alt=6.0, r=0.05):
+    """Sessao sem arquivo: so um tronco vertical (cilindro) sobre chao plano, para testar a adicao manual."""
+    from mangue_app.sessao import Sessao
+    rng = np.random.default_rng(0)
+    n = 40000
+    z = rng.uniform(0.0, alt, n)
+    th = rng.uniform(0, 2 * np.pi, n)
+    P = np.column_stack([x0 + r * np.cos(th), y0 + r * np.sin(th), z])
+    s = Sessao()
+    s.xyz_n = P
+    s.dtm = lambda x, y: np.zeros(np.shape(x))
+    s.chao = None
+    return s
+
+
+def test_adicionar_manual_arvore_vertical_mede_altura():
+    """A arvore adicionada na mao nao herda inclinacao falsa do clique: altura de um tronco vertical de 6 m fecha em 0,3 m."""
+    s = _sessao_cilindro()
+    novo = s.adicionar(3.0, 2.0, h=1.3)
+    assert novo is not None and novo["dbh_cm"] == pytest.approx(10.0, abs=1.0)
+    assert novo["height_m"] == pytest.approx(6.0, abs=0.3)
+
+
+def test_tabela_marcas_ascii():
+    """Valores sim/nao sem acento nos CSVs (abrem certo no Excel do Windows)."""
+    s = _sessao_cilindro()
+    s.adicionar(3.0, 2.0, h=1.3)
+    s.stems[0]["flags"] = "GROUND_UNMEASURED;REVIEW"
+    t = s.tabela()
+    assert t["chao_medido"].iloc[0] == "nao" and t["altura_estimada"].iloc[0] == "nao"
+    for arq in (t, s.tabela_arvores()):
+        for col in arq.columns:
+            assert str(col).isascii()
+        for v in arq.select_dtypes(include=["object", "str"]).to_numpy().ravel():
+            assert str(v).isascii(), v

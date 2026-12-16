@@ -142,7 +142,7 @@ Cada árvore aparece na vista 3D (quadrado branco e eixo do tronco) e numa linha
 
 Marque ou desmarque **Mostrar raízes** abaixo da tabela para ver, em marrom escuro, os rizóforos (raízes-escora em arco) ligados a cada tronco. **Tudo sobre raízes é exploratório: o volume não foi validado contra medida de campo.** O detector acha muitos rizóforos, mas parte é ruído (pneumatóforos, galhos baixos), e ainda deixa raízes visíveis de fora ou as liga ao tronco de um vizinho.
 
-Quando a árvore tem **3 ou mais rizóforos**, a coluna **Sug.** mostra **Rh?**: um indício fraco de *Rhizophora* (nos testes, só 12,2% das *Rhizophora* recebem e 6,8% das *Avicennia*/*Laguncularia* recebem sem ser). Ela **não muda a espécie sozinha**: clique na etiqueta para aplicar *Rh*. Se não quiser a sugestão, ponha `root_suggest_min = 0`. Veja as [limitações](LIMITACOES.md).
+Quando a árvore tem **3 ou mais rizóforos**, a coluna **Sug.** mostra **Rh?**: um indício fraco de *Rhizophora* (nos testes, só 13,8% das *Rhizophora* recebem e 4,5% das *Avicennia*/*Laguncularia* recebem sem ser). Ela **não muda a espécie sozinha**: clique na etiqueta para aplicar *Rh*. Se não quiser a sugestão, ponha `root_suggest_min = 0`. Veja as [limitações](LIMITACOES.md).
 
 Clique no título de uma coluna para ordenar. Ordene por **Arco**, **Erro** ou **Qual.** para conferir primeiro as árvores mais duvidosas.
 

@@ -9,7 +9,7 @@
 
 ### Limitações
 - **O volume de raízes não foi validado contra medida de campo.** O detector acha muitos rizóforos em arco, mas parte das cadeias é ruído (pneumatóforos, galhos baixos), e ainda deixa raízes visíveis de fora ou as liga ao tronco de um vizinho.
-- **"Rh?" é fraco:** com 3 rizóforos, 12,2% das *Rhizophora* recebem a sugestão e 6,8% das *Avicennia*/*Laguncularia* também (167 árvores pareadas com o campo, em 5 parcelas).
+- **"Rh?" é fraco:** com 3 rizóforos, 13,8% das *Rhizophora* recebem a sugestão e 4,5% das *Avicennia*/*Laguncularia* também (167 árvores pareadas com o campo, em 5 parcelas).
 - Raízes de troncos cortados pelo recorte são descartadas. A classificação dos pontos perde a validade se você mudar o recorte, o solo ou as árvores: classifique de novo.
 - **Os troncos detectados e suas medidas não mudaram** em relação à 0.4.0b2.
 

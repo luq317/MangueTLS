@@ -218,8 +218,10 @@ def test_exportar_planilha_por_arvore(projeto):
     fustes = pd.read_csv(exp / "arvores_corrigidas.csv")
     arv = pd.read_csv(exp / "arvores_por_arvore.csv")
     assert "arvore_id" in fustes.columns
-    assert list(arv.columns)[:9] == ["arvore_id", "x", "y", "n_fustes", "dbhs_cm", "dbh_eq_cm", "basal_area_m2", "height_m", "flags"]
+    assert list(arv.columns)[:11] == ["arvore_id", "x", "y", "x_utm", "y_utm", "n_fustes", "dbhs_cm", "dbh_eq_cm", "basal_area_m2", "height_m", "flags"]
     assert len(arv) == fustes["arvore_id"].nunique() and arv["n_fustes"].sum() == len(fustes)
+    for f in ("arvores_corrigidas.csv", "arvores_por_arvore.csv"):  # ASCII puro: abre certo no Excel do Windows
+        (exp / f).read_bytes().decode("ascii")
 
 
 def test_exportar_colunas_de_confianca(projeto):
@@ -234,4 +236,4 @@ def test_exportar_colunas_de_confianca(projeto):
         assert c in fustes.columns
     a, b = s.stems[0]["stem_id"], s.stems[1]["stem_id"]
     assert fustes.loc[a, "confianca"] == "baixa"
-    assert fustes.loc[b, "chao_medido"] == "não" and fustes.loc[b, "altura_estimada"] == "sim"
+    assert fustes.loc[b, "chao_medido"] == "nao" and fustes.loc[b, "altura_estimada"] == "sim"

@@ -159,7 +159,8 @@ def desloca_estado(d, dx, dy):
     return d
 
 
-ORDENAVEIS = ("stem_id", "sp", "cond", "dbh_cm", "height_m", "quality", "arc_deg", "circle_rmse_cm", "raiz", "confianca", "chao_medido", "altura_estimada")
+ORDENAVEIS = ("stem_id", "sp", "cond", "dbh_cm", "height_m", "quality", "arc_deg", "circle_rmse_cm", "raiz", "confianca", "chao_medido", "altura_estimada",
+              "n_rizoforos", "rizoforo_vol_m3", "sugestao_especie")
 
 
 class Sessao:
@@ -898,6 +899,8 @@ class Sessao:
         if ordenar:
             if ordenar not in ORDENAVEIS:
                 raise ErroSessao("Nao da para ordenar por \"%s\". Use: %s." % (ordenar, ", ".join(ORDENAVEIS)), 422)
+            if ordenar not in df.columns:   # projeto antigo sem a coluna: mantem a ordem natural
+                return df
             df = df.sort_values(ordenar, ascending=(ordem != "desc"), na_position="last", kind="stable")
         return df
 

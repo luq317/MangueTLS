@@ -62,7 +62,10 @@ export function monta(ctx) {
   });
   q("#cl-ver").addEventListener("click", async () => {
     try { await cena.trocaModo("classe"); }
-    catch (e) { avisa(e.codigo === 409 ? "Classifique os pontos antes de ver por classe." : e.message, "aviso"); }
+    catch (e) {
+      if (e.name === "AbortError") return;
+      avisa(e.codigo === 409 ? "Classifique os pontos antes de ver por classe." : e.message, "aviso");
+    }
   });
   q("#cl-normal").addEventListener("click", async () => {
     try { await cena.trocaModo("altura"); } catch (e) { avisa(e.message, "erro"); }

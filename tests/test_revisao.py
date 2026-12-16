@@ -380,6 +380,12 @@ def test_indicadores_qualidade(cli):
         ordem = "desc" if rev else "asc"
         v = [a[chave] for a in arvores(cli, ordenar=chave, ordem=ordem) if a[chave] is not None]
         assert v == sorted(v, reverse=rev), chave
+    # colunas de rizoforo (clicaveis na tela) tambem ordenam, sem erro
+    for chave in ("n_rizoforos", "rizoforo_vol_m3", "sugestao_especie"):
+        for ordem in ("asc", "desc"):
+            r = cli.get("/api/arvores", params=dict(ordenar=chave, ordem=ordem))
+            assert r.status_code == 200, (chave, r.text)
+            assert len(r.json()["arvores"]) == len(arv)
     # raiz: sinalizador primeiro quando se ordena por ele
     r = arvores(cli, ordenar="raiz", ordem="desc")
     flags = [a["raiz"] for a in r]

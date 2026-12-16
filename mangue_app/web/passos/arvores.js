@@ -135,7 +135,13 @@ export async function monta(ctx) {
   async function recarrega(manterSel = true) {
     let url = "/api/arvores";
     if (ordem.col) url += `?ordenar=${ordem.col}&ordem=${ordem.dir}`;
-    const j = await pede("GET", url);
+    let j;
+    try { j = await pede("GET", url); }
+    catch (e) {
+      if (e.codigo !== 422 || !ordem.col) throw e;   // coluna não ordenável: volta à ordem natural e recarrega, para não travar as próximas leituras
+      ordem = { col: null, dir: "asc" };
+      j = await pede("GET", "/api/arvores");
+    }
     rev = j.rev;
     desatualizadas = j.desatualizadas;
     lista = j.arvores;

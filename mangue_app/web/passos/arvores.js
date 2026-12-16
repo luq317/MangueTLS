@@ -151,7 +151,7 @@ export async function monta(ctx) {
 
   function resumo() {
     const ativas = lista.filter((a) => !a.deleted);
-    const ruins = ativas.filter((a) => (a.arc_deg != null && a.arc_deg < LIM_ARCO) || (a.circle_rmse_cm != null && a.circle_rmse_cm > LIM_ERRO) || a.raiz || a.confianca === "baixa" || a.chao_medido === "não" || a.altura_estimada === "sim").length;
+    const ruins = ativas.filter((a) => (a.arc_deg != null && a.arc_deg < LIM_ARCO) || (a.circle_rmse_cm != null && a.circle_rmse_cm > LIM_ERRO) || a.raiz || a.confianca === "baixa" || a.chao_medido === "nao" || a.altura_estimada === "sim").length;
     const nArv = new Set(ativas.map((a) => a.arvore_id)).size;
     q("#arv-resumo").innerHTML = lista.length
       ? `${nArv} árvores (${ativas.length} fustes; ${lista.length - ativas.length} removidos). ${ruins} com algum indicador a conferir (arco, erro, raiz ou marcas de confiança); ordene a tabela clicando no título da coluna.`
@@ -183,7 +183,7 @@ export async function monta(ctx) {
         `<td class="${erroRuim ? "ruim" : ""}">${num(a.circle_rmse_cm, 2)}</td>` +
         `<td class="${a.raiz ? "raiz" : ""}">${a.raiz ? "R" : ""}</td><td>${num(a.quality, 2)}</td>` +
         `<td class="${a.confianca === "baixa" ? "baixa" : ""}">${a.confianca === "baixa" ? "! baixa" : ""}</td>` +
-        `<td class="${a.chao_medido === "não" ? "baixa" : ""}">${a.chao_medido === "não" ? "não" : ""}</td>` +
+        `<td class="${a.chao_medido === "nao" ? "baixa" : ""}">${a.chao_medido === "nao" ? "não" : ""}</td>` +
         `<td class="${a.altura_estimada === "sim" ? "baixa" : ""}">${a.altura_estimada === "sim" ? "sim" : ""}</td></tr>`;
     }).join("");
     tb.querySelectorAll("tr").forEach((tr) => tr.addEventListener("click", (ev) => {

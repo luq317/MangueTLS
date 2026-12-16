@@ -6,7 +6,7 @@
 - **DAP de tronco inclinado.** Em tronco inclinado (10° ou mais) o DAP é medido perpendicular ao tronco. A inclinação máxima aceita continua 40°. Testamos aceitar até 60°, mas nos dados reais isso trouxe mais falsos troncos e mais erro de DAP; por isso 60° não é o padrão.
 - **DAP 0,30 m acima da última raiz-escora** (antes, 0,10 m).
 - **Árvores com vários troncos** viram uma só árvore quando os troncos estão a menos de 0,5 m na base. A planilha `arvores_por_arvore.csv` tem uma linha por árvore, com os DAPs dos fustes, o DAP equivalente e a área basal somada. A planilha por fuste continua.
-- **Árvores na borda do recorte** são detectadas com mais pontos (margem de 2 m). Só entra a árvore cujo centro está dentro do recorte.
+- **Árvores na borda do recorte** são detectadas com mais pontos (margem de 2 m). Só entra a árvore cujo centro está dentro do recorte. Isso é decidido por tronco: uma árvore de vários troncos na borda pode perder um tronco que fica fora do recorte (confira no passo de revisão).
 - **Altura a partir do chão sob a árvore**, com rastreio do tronco que aceita lacunas de até 0,6 m (padrão). Opcional, desligado por padrão: estimar a altura pela copa quando o tronco não chega ao topo (`height_crown_max`) e aceitar lacunas maiores (`height_gap`); nos dados reais, ambos aumentaram o erro de altura (ver Validação dos pacotes).
 - **Marcas de confiança** na tela e na planilha: `confianca` (baixa quando há poucos pontos ou a medida pede revisão), `chao_medido` (não, quando o solo sob a árvore foi só interpolado) e `altura_estimada` (sim, só quando a estimativa pela copa está ligada, o que não é o padrão). Na vista 3D, as árvores de baixa confiança ficam em laranja. A legenda está no passo 5.
 

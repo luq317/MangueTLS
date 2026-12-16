@@ -94,3 +94,13 @@ def test_aggregate_conta_arvores_e_fustes():
     assert a["density_ha"] == pytest.approx(3 / 0.01)
     assert a["trees_ha"] == pytest.approx(2 / 0.01)
     assert a["basal_area_m2ha"] == pytest.approx(d["basal_area_m2"].sum() / 0.01)
+
+
+def test_tabela_arvores_leva_x_utm_y_utm_medios():
+    d = _df([_fuste(0, 0, 20, 5), _fuste(0.3, 0, 15, 6), _fuste(5, 5, 10, 3)])
+    d["x_utm"] = d["x"] + 500000.0
+    d["y_utm"] = d["y"] + 9000000.0
+    t = tabela_arvores(d)
+    assert list(t.columns)[:5] == ["arvore_id", "x", "y", "x_utm", "y_utm"]
+    assert t["x_utm"].iloc[0] == pytest.approx(500000.15) and t["y_utm"].iloc[0] == pytest.approx(9000000.0)
+    assert len(tabela_arvores(d.iloc[0:0])) == 0

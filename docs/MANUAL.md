@@ -144,7 +144,10 @@ Com uma ou mais árvores selecionadas (**Laço** seleciona várias de uma vez):
 - **Remover**: tira um falso tronco (raiz, galho, ruído). **Restaurar** traz de volta;
 - **Remedir DAP**: mede de novo na altura escolhida em **Altura (m)**;
 - **Adicionar > Clicar no tronco**: inclui uma árvore que o programa não achou. Use a **faixa de altura** da vista 3D para esconder a copa e ver os troncos. Se souber o DAP, digite antes de clicar;
+- **Juntar troncos**: com dois ou mais troncos selecionados, junta todos numa só árvore (por exemplo, uma árvore que se divide perto do chão e foi contada como duas). **Separar tronco**: tira o tronco selecionado da árvore dele e o transforma numa árvore própria. Os dois botões podem ser desfeitos com **Desfazer**;
 - **Desfazer**: volta a última correção, sem limite nesta sessão.
+
+Ao exportar, além de `arvores_corrigidas.csv` (uma linha por tronco), o programa grava `arvores_por_arvore.csv`, com uma linha por árvore: o DAP de cada tronco (`dbhs_cm`, separados por `;`), a área basal somada dos troncos e o DAP equivalente (raiz da soma dos quadrados dos DAPs, que dá a mesma área basal de todos os troncos juntos).
 
 Escreva seu nome em **Quem corrige**: ele fica registrado no histórico de correções.
 

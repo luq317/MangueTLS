@@ -15,7 +15,7 @@ multi = árvores com mais de um fuste.
 | antes (main) | 0,8261 | 0,637 | 94 | 4,001 | +1,143 | 0 | 0 | -- |
 | depois, root_margin 0,30, lean 40, tilt 10 | 0,8315 | 0,629 | 98 | 4,036 | +0,889 | 80 | 34 | passa |
 | depois, root_margin 0,30, lean 50, tilt 10 | 0,8207 | 0,611 | 104 | 4,041 | +0,865 | 84 | 34 | passa |
-| depois, root_margin 0,30, lean 60, tilt 10 (novo padrão) | 0,8207 | 0,588 | 114 | 6,876 | +1,564 | 96 | 38 | falha (RMSE) |
+| depois, root_margin 0,30, lean 60, tilt 10 (proposto no plano, não adotado) | 0,8207 | 0,588 | 114 | 6,876 | +1,564 | 96 | 38 | falha (RMSE) |
 | root_margin 0,20, lean 60, tilt 10 | 0,8207 | 0,588 | 114 | 6,850 | +1,655 | 96 | 38 | falha |
 | root_margin 0,30, lean 60, tilt 15 | 0,8207 | 0,588 | 114 | 6,898 | +1,615 | 64 | 38 | falha |
 | root_margin 0,20, lean 60, tilt 15 | 0,8207 | 0,588 | 114 | 6,873 | +1,710 | 64 | 38 | falha |
@@ -45,7 +45,7 @@ Depois, root_margin 0,30, max_lean_deg 40, tilt_min_deg 10:
 | F2_2023 | 37 | 35 | 0,9459 | 87 | 50 | 0,425 | 26 | 5,017 | +2,113 | 34 | 5 |
 | F2_2024 | 50 | 38 | 0,7600 | 42 | 4 | 0,905 | 21 | 3,220 | -0,176 | 5 | 2 |
 
-Depois, root_margin 0,30, max_lean_deg 60, tilt_min_deg 10 (novo padrão):
+Depois, root_margin 0,30, max_lean_deg 60, tilt_min_deg 10 (proposto no plano, não adotado):
 
 | Parcela | Vivas | Pareadas | Recall | Fustes | FP | Precisão | n DAP | RMSE | Viés | TILT | multi |
 |---|---|---|---|---|---|---|---|---|---|---|---|

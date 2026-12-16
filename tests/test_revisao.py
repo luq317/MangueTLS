@@ -523,8 +523,45 @@ def test_marcas_de_confianca_na_revisao(cli):
         st["flags"] = "TILT_CORRECTED"
     a = {x["stem_id"]: x for x in arvores(cli)}
     i0, i1, i2 = (s.stems[k]["stem_id"] for k in range(3))
-    assert (a[i0]["confianca"], a[i0]["chao_medido"], a[i0]["altura_estimada"]) == ("normal", "sim", "não")
+    assert (a[i0]["confianca"], a[i0]["chao_medido"], a[i0]["altura_estimada"]) == ("normal", "sim", "nao")
     assert a[i1]["confianca"] == "baixa" and a[i1]["chao_medido"] == "sim"
-    assert (a[i2]["confianca"], a[i2]["chao_medido"], a[i2]["altura_estimada"]) == ("baixa", "não", "sim")
+    assert (a[i2]["confianca"], a[i2]["chao_medido"], a[i2]["altura_estimada"]) == ("baixa", "nao", "sim")
     for st in s.stems[3:]:
         assert a[st["stem_id"]]["confianca"] == "normal"  # inclinacao corrigida sozinha nao baixa a confianca
+
+
+def _sessao_cilindro(x0=3.0, y0=2.0, alt=6.0, r=0.05):
+    """Sessao sem arquivo: so um tronco vertical (cilindro) sobre chao plano, para testar a adicao manual."""
+    from mangue_app.sessao import Sessao
+    rng = np.random.default_rng(0)
+    n = 40000
+    z = rng.uniform(0.0, alt, n)
+    th = rng.uniform(0, 2 * np.pi, n)
+    P = np.column_stack([x0 + r * np.cos(th), y0 + r * np.sin(th), z])
+    s = Sessao()
+    s.xyz_n = P
+    s.dtm = lambda x, y: np.zeros(np.shape(x))
+    s.chao = None
+    return s
+
+
+def test_adicionar_manual_arvore_vertical_mede_altura():
+    """A arvore adicionada na mao nao herda inclinacao falsa do clique: altura de um tronco vertical de 6 m fecha em 0,3 m."""
+    s = _sessao_cilindro()
+    novo = s.adicionar(3.0, 2.0, h=1.3)
+    assert novo is not None and novo["dbh_cm"] == pytest.approx(10.0, abs=1.0)
+    assert novo["height_m"] == pytest.approx(6.0, abs=0.3)
+
+
+def test_tabela_marcas_ascii():
+    """Valores sim/nao sem acento nos CSVs (abrem certo no Excel do Windows)."""
+    s = _sessao_cilindro()
+    s.adicionar(3.0, 2.0, h=1.3)
+    s.stems[0]["flags"] = "GROUND_UNMEASURED;REVIEW"
+    t = s.tabela()
+    assert t["chao_medido"].iloc[0] == "nao" and t["altura_estimada"].iloc[0] == "nao"
+    for arq in (t, s.tabela_arvores()):
+        for col in arq.columns:
+            assert str(col).isascii()
+        for v in arq.select_dtypes(include=["object", "str"]).to_numpy().ravel():
+            assert str(v).isascii(), v

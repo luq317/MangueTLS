@@ -603,7 +603,7 @@ class Sessao:
         else:
             cx, cy, r, rmse, arc, n = fit
         info = {}
-        height, hocc = _stem_height(P, [cx], [cy], h, h, self.p, dtm=self.dtm, info=info)
+        height, hocc = _stem_height(P, [0.0, cx], [0.0, cy], h, h, self.p, dtm=self.dtm, info=info)
         flags_m = ["MANUAL"]
         if info.get("estimated"):
             flags_m.append("HEIGHT_ESTIMATED")
@@ -809,8 +809,8 @@ class Sessao:
         # marcas de confianca, derivadas das flags: baixa = esparso (LOW_DENSITY) ou a revisar (REVIEW); chao so interpolado; altura pela copa
         fl = [set(str(f).split(";")) if isinstance(f, str) else set() for f in df["flags"]]
         df["confianca"] = ["baixa" if {"LOW_DENSITY", "REVIEW"} & f else "normal" for f in fl]
-        df["chao_medido"] = ["não" if "GROUND_UNMEASURED" in f else "sim" for f in fl]
-        df["altura_estimada"] = ["sim" if "HEIGHT_ESTIMATED" in f else "não" for f in fl]
+        df["chao_medido"] = ["nao" if "GROUND_UNMEASURED" in f else "sim" for f in fl]
+        df["altura_estimada"] = ["sim" if "HEIGHT_ESTIMATED" in f else "nao" for f in fl]
         return df
 
     def tabela_revisao(self, ordenar=None, ordem="asc"):

@@ -59,6 +59,9 @@ def tabela_arvores(stems_df, dist=0.5):
     cols = ["arvore_id", "x", "y", "n_fustes", "dbhs_cm", "dbh_eq_cm",
             "basal_area_m2", "height_m", "flags"]
     d = stems_df
+    utm = "x_utm" in d.columns and "y_utm" in d.columns
+    if utm:  # coordenadas UTM do fuste: a arvore leva a media delas, como x e y
+        cols = cols[:3] + ["x_utm", "y_utm"] + cols[3:]
     if len(d) == 0:
         return pd.DataFrame(columns=cols)
     ids = agrupar_fustes(d, dist)
@@ -67,6 +70,7 @@ def tabela_arvores(stems_df, dist=0.5):
         flags = list(dict.fromkeys(f for s in g["flags"].fillna("").astype(str) for f in s.split(";") if f))
         linhas.append({
             "arvore_id": int(aid), "x": float(g["x"].mean()), "y": float(g["y"].mean()),
+            **({"x_utm": float(g["x_utm"].mean()), "y_utm": float(g["y_utm"].mean())} if utm else {}),
             "n_fustes": int(len(g)),
             "dbhs_cm": ";".join(f"{v:.1f}" for v in g["dbh_cm"]),
             "dbh_eq_cm": float(np.sqrt((g["dbh_cm"] ** 2).sum())),

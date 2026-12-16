@@ -174,3 +174,24 @@ def test_desempenho_2M_pontos_200_fustes():
     t0 = time.time()
     rz.detectar_rizoforos(xyz, stems, p)
     assert time.time() - t0 < 90
+
+
+def test_dedup_contra_roots_out_com_grades_de_z_diferentes():
+    p = Params()
+    # mesma raiz (reta inclinada) amostrada em z = 0,5; 0,75; ... (antiga) e em z = 0,3; 0,55; ... (nova)
+    def raiz(zs):
+        return {"z": list(zs), "x": [0.5 + 0.4 * (1.3 - z) for z in zs], "y": [0.0] * len(zs), "r": [0.03] * len(zs),
+                "rmse": [0.0] * len(zs), "arc": [90.0] * len(zs), "sparse": [False] * len(zs), "miss": 0}
+    velha = raiz([0.5, 0.75, 1.0, 1.25]); nova = raiz([0.3, 0.55, 0.8, 1.05, 1.3])
+    assert rz._mesma_raiz(nova, velha, p)
+    outra = raiz([0.3, 0.55, 0.8, 1.05]); outra["y"] = [0.6] * 4
+    assert not rz._mesma_raiz(outra, velha, p)
+    # ponta a ponta: nuvem com uma raiz; o detector nao devolve a que ja existe em `existentes`
+    rng = np.random.default_rng(3)
+    xyz = _nuvem_arcos(rng, galho=False)
+    stems, _ = st.detect_stems(xyz, p)
+    novas = rz.detectar_rizoforos(xyz, stems, p)
+    assert novas
+    info = {}
+    de_novo = rz.detectar_rizoforos(xyz, stems, p, existentes=novas, info=info)
+    assert de_novo == [] and info["duplicadas_com_existentes"] >= len(novas)

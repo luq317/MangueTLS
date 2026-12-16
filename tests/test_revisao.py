@@ -611,6 +611,17 @@ def test_sugestao_rh_so_com_especie_desconhecida_e_3_rizoforos(cli):
     assert t.loc[b["stem_id"], "sugestao_especie"] == ""
 
 
+def test_sugestao_rh_desligada_com_limiar_zero(cli):
+    s = _sess(cli)
+    a = s.stems[0]
+    g = {"z": [0.5, 1.0], "x": [0.0, 0.0], "y": [0.0, 0.0], "r": [0.03, 0.03]}
+    a["_rizoforos"] = [dict(diam_cm=6.0, compr_m=0.5, alt_max_m=1.0, vol_m3=0.001, no_nivel_05=True, geom=g)] * 5
+    a["n_rizoforos"] = 5; a["sp"] = "?"
+    assert (s.tabela().set_index("stem_id").loc[a["stem_id"], "sugestao_especie"]) == "Rh?"
+    s.p.root_suggest_min = 0
+    assert (s.tabela()["sugestao_especie"] == "").all()
+
+
 def test_raizes_para_tela_e_rota(cli):
     s = _sess(cli)
     lst = s.raizes_para_tela()

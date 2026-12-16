@@ -880,7 +880,7 @@ class Sessao:
         # sugestao de especie (exploratoria): Rhizophora quando a arvore (todos os fustes juntos) tem root_suggest_min ou mais rizoforos e a especie e "?"
         vivos = df["n_rizoforos"].where(~df["deleted"].astype(bool), 0)  # fustes removidos nao contam (como em raizes.csv)
         tot = vivos.groupby(df["arvore_id"]).transform("sum") if len(df) else df["n_rizoforos"]
-        df["sugestao_especie"] = np.where((df["sp"] == "?") & (tot >= self.p.root_suggest_min), "Rh?", "")
+        df["sugestao_especie"] = np.where((df["sp"] == "?") & (self.p.root_suggest_min > 0) & (tot >= self.p.root_suggest_min), "Rh?", "")
         return df
 
     def tabela_revisao(self, ordenar=None, ordem="asc"):

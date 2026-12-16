@@ -645,10 +645,12 @@ def detect_stems(xyz_n, p, seed=0, dtm=None, chao=None):
     for i, s in enumerate(stems, 1):
         s["stem_id"] = i
     from .raizes import atribuir, detectar_rizoforos
-    roots = roots + detectar_rizoforos(xyz_n, stems, p, seed=seed, existentes=roots)
+    dup = {}
+    roots = roots + detectar_rizoforos(xyz_n, stems, p, seed=seed, existentes=roots, info=dup)
     n_sem = atribuir(roots, stems, p)
     return stems, {"chains_raw": n_raw, "stems": len(stems), "raizes_sem_arvore": n_sem,
-                   "rizoforos": len(roots)}
+                   "rizoforos": len(roots),
+                   "rizoforos_duplicados": dup.get("duplicadas_com_existentes", 0)}
 
 
 def label_points(xyz_n, stems, p):

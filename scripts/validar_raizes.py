@@ -94,7 +94,7 @@ def main():
     from referencias import carrega_referencia
     sobre = dict(root_margin=0.30, max_lean_deg=40, tilt_min_deg=10)  # os mesmos da regressao do motor
     print("parcela  fustes arvores  rizof_capt  riz_em_arvores_poligono  sem_arvore  arv>=3riz  pareadas  Rh_campo Rh?acerto  AvLg_campo AvLg_Rh?(falso alarme)")
-    todas = []; capt = sem = riz_pol = a3 = 0
+    todas = []; capt = sem = riz_pol = a3 = dup = 0
     for pc in a.parcelas:
         d = detectar_parcela(pc, bancada, sobre)
         ref = carrega_referencia(bancada / "referencias" / pc)
@@ -105,10 +105,11 @@ def main():
         r, nrh, f, nou = _tabela(av, d["params"].root_suggest_min)
         print(f"{pc:8s} {len(d['df']):5d} {len(tot):6d} {d['rep_s']['rizoforos']:10d} {int(tot.sum()):12d} "
               f"{d['rep_s']['raizes_sem_arvore']:12d} {int((tot >= 3).sum()):9d} {len(av):9d} {nrh:8d} {r:9d} {nou:11d} {f:9d}")
+        dup += d["rep_s"].get("rizoforos_duplicados", 0)
         capt += d["rep_s"]["rizoforos"]; sem += d["rep_s"]["raizes_sem_arvore"]
         riz_pol += int(tot.sum()); a3 += int((tot >= 3).sum())
     av = pd.concat(todas, ignore_index=True)
-    print(f"TOTAL    rizoforos capturados {capt}, sem arvore {sem}, em arvores do poligono {riz_pol}, arvores com >=3: {a3}, pareadas {len(av)}")
+    print(f"TOTAL    rizoforos capturados {capt}, sem arvore {sem}, em arvores do poligono {riz_pol}, arvores com >=3: {a3}, pareadas {len(av)}, duplicadas removidas (novas = ja em roots_out) {dup}")
     print("\nLimiar  Rh_campo  Rh?_acerto (taxa)   AvLg_campo  AvLg_Rh?_falso (taxa)")
     for L in LIMIARES:
         r, nrh, f, nou = _tabela(av, L)

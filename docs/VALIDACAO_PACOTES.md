@@ -197,7 +197,7 @@ exige. Foi acrescentado `raizes.detectar_rizoforos`, separado e sem alterar os f
 (0,3 a 3 m de altura, até 2,5 m de distância horizontal, cada ponto no fuste de eixo mais próximo, via `cKDTree`),
 fatias finas, círculos de raio até 0,10 m e arco mínimo de 60 graus, ligação entre fatias com portão de posição prevista,
 e filtros: pelo menos 3 fatias, base a até 1,3 m do chão e topo mais perto do eixo do fuste que a base (convergente).
-`detect_stems` atribui a união (cadeias de `roots_out` + as novas, sem duplicatas). Ajustes em relação ao projeto
+`detect_stems` atribui a união (cadeias de `roots_out` + as novas, sem duplicatas: a comparação interpola a posição horizontal na faixa de altura comum, pois as grades de z diferem; 6 novas coincidiam com cadeias de `roots_out` nas 5 parcelas). Ajustes em relação ao projeto
 original, feitos pelos dados: fatias de 0,06 m a partir de 0,3 m (`rizo_slice_thickness`, `rizo_slice_min`), mínimo de 6
 inliers e raio mínimo de 8 mm (raiz fina tem poucos pontos), convergência mínima 0,04 m (0,10 m descartava raízes reais)
 e base até 1,3 m. Os fustes seguem idênticos (teste com e sem o detector) e os testes de regressão com dados reais
@@ -205,12 +205,12 @@ passam sem recongelar números. Nuvem de 6 a 7 milhões de pontos com cerca de 9
 
 | Parcela | Rizóforos capturados (antes → depois) | Árvores com 3 ou mais (antes → depois) |
 |---|---|---|
-| H2 | 2 → 27 | 0 → 0 |
+| H2 | 2 → 25 | 0 → 0 |
 | I2 | 2 → 44 | 0 → 5 |
-| F3 | 6 → 75 | 0 → 7 |
+| F3 | 6 → 77 | 0 → 9 |
 | F2_2023 | 15 → 112 | 0 → 14 |
-| F2_2024 | 1 → 24 | 0 → 2 |
-| **Total** | 26 → **282** (sem árvore: 18) | 0 → **28** |
+| F2_2024 | 1 → 23 | 0 → 2 |
+| **Total** | 26 → **281** (sem árvore: 18) | 0 → **30** |
 
 Limiar da sugestão "Rh?" (167 árvores pareadas, total das 5 parcelas):
 
@@ -218,15 +218,15 @@ Limiar da sugestão "Rh?" (167 árvores pareadas, total das 5 parcelas):
 |---|---|---|
 | 1 | 67 / 123 (54,5%) | 21 / 44 (47,7%) |
 | 2 | 33 / 123 (26,8%) | 9 / 44 (20,5%) |
-| **3 (padrão)** | **15 / 123 (12,2%)** | **3 / 44 (6,8%)** |
-| 4 | 5 / 123 (4,1%) | 2 / 44 (4,5%) |
+| **3 (padrão)** | **17 / 123 (13,8%)** | **2 / 44 (4,5%)** |
+| 4 | 4 / 123 (3,3%) | 2 / 44 (4,5%) |
 | 5 | 2 / 123 (1,6%) | 0 / 44 (0%) |
 
-`n_rizoforos` por árvore pareada: Rhizophora mediana 1, p90 3, média 0,99, máximo 5; Avicennia/Laguncularia mediana 0,
-p90 2, média 0,80, máximo 4.
+`n_rizoforos` por árvore pareada: Rhizophora mediana 1, p90 3, média 1,00, máximo 5; Avicennia/Laguncularia mediana 0,
+p90 2, média 0,77, máximo 4.
 
-Escolha: `root_suggest_min = 3` (maior acerto com falso alarme abaixo de 10%). Conclusão honesta: a captura subiu cerca de
-dez vezes, mas o sinal é fraco. Mesmo no melhor limiar só 12% das Rhizophora recebem "Rh?", e a mediana de rizóforos
+Escolha: `root_suggest_min = 3` (maior acerto com falso alarme abaixo de 10%); `root_suggest_min = 0` desliga a sugestão. Conclusão honesta: a captura subiu cerca de
+dez vezes, mas o sinal é fraco. Mesmo no melhor limiar só 14% das Rhizophora recebem "Rh?", e a mediana de rizóforos
 por árvore (1 contra 0) mal separa as espécies; parte das cadeias novas é ruído (pneumatóforos, galhos baixos e raízes de
 árvores vizinhas atribuídas ao fuste mais próximo). Nas imagens, a árvore com mais rizóforos de SCO1 passou de 1 para 7
 e várias seguem raízes em arco visíveis; ainda há raízes visíveis sem captura. "Rh?" continua sendo indício exploratório,

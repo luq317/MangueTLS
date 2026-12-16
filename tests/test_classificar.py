@@ -72,6 +72,14 @@ def _df(linhas):
     return pd.DataFrame(linhas, columns=cols)
 
 
+def test_sugestao_desligada_com_limiar_zero():
+    from tls_mangue.config import Params
+    d = _df([[1, 0, 0, 5, 1, 4.0, 6.0, 1.0, 0.01]])
+    t = tabela_raizes(d, Params(root_suggest_min=0))
+    assert (t["sugestao_especie"] == "").all()
+    assert (tabela_raizes(d, Params(root_suggest_min=3))["sugestao_especie"] == "Rh?").all()
+
+
 def test_tabela_raizes_soma_e_sugestao():
     d = _df([[1, 0, 0, 2, 1, 4.0, 6.0, 1.0, 0.01],
              [1, 0.2, 0, 1, 1, 10.0, 10.0, 1.5, 0.02],

@@ -72,7 +72,7 @@ TABELA_COLS = ["arvore_id", "x", "y", "n_fustes", "n_rizoforos", "n_rizoforos_05
 
 def tabela_raizes(stems_df, p=None):
     """Uma linha por arvore com os totais dos rizoforos dos seus fustes. Exploratorio.
-    `sugestao_especie` = "Rh?" quando a arvore tem root_suggest_min ou mais rizoforos."""
+    `sugestao_especie` = "Rh?" quando a arvore tem root_suggest_min ou mais rizoforos (root_suggest_min = 0 desliga)."""
     import pandas as pd
     from .arvores import agrupar_fustes
     from .config import Params
@@ -97,7 +97,7 @@ def tabela_raizes(stems_df, p=None):
             "diam_max_cm": float(g["rizoforo_diam_max_cm"].max()),
             "alt_max_m": float(g["rizoforo_alt_max_m"].max()),
             "vol_0a4m_m3": float(g["rizoforo_vol_m3"].sum()),
-            "sugestao_especie": "Rh?" if n >= p.root_suggest_min else "",
+            "sugestao_especie": "Rh?" if p.root_suggest_min > 0 and n >= p.root_suggest_min else "",
             "exploratorio": "sim"})
     return pd.DataFrame(linhas, columns=TABELA_COLS)
 
@@ -120,7 +120,9 @@ def _regioes(xyz_n, stems, p):
     melhor = np.full(len(idx), np.inf); dono = np.full(len(idx), -1, dtype=np.int64)
     for k, s in enumerate(stems):
         cx, cy = _eixo_xy(s, zr)
-        cand = np.asarray(tree.query_ball_point([cx, cy], p.root_search_radius + 1.0), dtype=np.int64)
+        # o eixo inclinado se afasta do centro (z medio) ate metade da faixa de z vezes a inclinacao horizontal
+        alcance = math.hypot(s["_bx"][0], s["_by"][0]) * 0.5 * (p.root_zmax - 0.3) if len(s["_bx"]) > 1 else 0.0
+        cand = np.asarray(tree.query_ball_point([cx, cy], p.root_search_radius + alcance + 0.05), dtype=np.int64)
         if len(cand) == 0:
             continue
         q = xyz_n[idx[cand]]
@@ -135,7 +137,7 @@ def _regioes(xyz_n, stems, p):
     return dono, idx
 
 
-def _cadeias_do_fuste(pts, s, p, rng, stats=None):
+def _cadeias_do_fuste(pts, s, p, rng):
     from dataclasses import replace
     from .stems import circles_in_slice, _new_chain, _append, _predict
     from scipy.optimize import linear_sum_assignment
@@ -160,6 +162,8 @@ def _cadeias_do_fuste(pts, s, p, rng, stats=None):
                 else:
                     px, py = ch["x"][-1], ch["y"][-1]
                 rl = ch["r"][-1]
+                # diferente de build_chains: o raio do elo e medido contra o ultimo circulo e o portao usa a posicao
+                # extrapolada (raiz em arco muda rapido de posicao), alem do limite de deslocamento root_link_dist
                 for j, cd in enumerate(cands):
                     dl = math.hypot(cd["x"] - ch["x"][-1], cd["y"] - ch["y"][-1])
                     dp = math.hypot(cd["x"] - px, cd["y"] - py)
@@ -178,41 +182,39 @@ def _cadeias_do_fuste(pts, s, p, rng, stats=None):
                 chains.append(_new_chain(h, cd))
     out = []
     for ch in chains:
-        if stats is not None:
-            stats["cad"] = stats.get("cad", 0) + 1
         if len(ch["z"]) < p.rizo_min_slices:
             continue
-        if stats is not None:
-            stats["min_slices"] = stats.get("min_slices", 0) + 1
         if min(ch["z"]) > p.rizo_zmin_max:
             continue
-        if stats is not None:
-            stats["zmin"] = stats.get("zmin", 0) + 1
         z = np.array(ch["z"]); x = np.array(ch["x"]); y = np.array(ch["y"])
         ax, ay = _eixo_xy(s, z)
         d = np.hypot(x - ax, y - ay)
         k0, k1 = int(np.argmin(z)), int(np.argmax(z))
         if d[k1] > d[k0] - p.rizo_min_converge:
             continue
-        if stats is not None:
-            stats["converge"] = stats.get("converge", 0) + 1
         out.append(ch)
     return out
 
 
 def _mesma_raiz(a, b, p):
-    """Cadeias que se sobrepoem em fatias comuns (circulos a menos de 0,6 x o maior raio) sao a mesma raiz."""
-    zb = {round(z, 6): i for i, z in enumerate(b["z"])}
-    n = 0
-    for i, z in enumerate(a["z"]):
-        j = zb.get(round(z, 6))
-        if j is not None and math.hypot(a["x"][i] - b["x"][j], a["y"][i] - b["y"][j]) < \
-                max(0.6 * max(a["r"][i], b["r"][j]), 0.05):
-            n += 1
-    return n >= min(2, len(a["z"]), len(b["z"]))
+    """Mesma raiz = as duas cadeias se sobrepoem em altura (>= 0,2 m ou metade da menor) e, na faixa comum, a posicao
+    horizontal interpolada difere pouco (mediana < 0,6 x o maior raio mediano, minimo 0,05 m). A interpolacao permite
+    comparar cadeias em grades de z diferentes (as de roots_out comecam em slice_min, as novas em rizo_slice_min)."""
+    za, zb = np.asarray(a["z"], float), np.asarray(b["z"], float)
+    oa, ob = np.argsort(za), np.argsort(zb)
+    za, xa, ya = za[oa], np.asarray(a["x"], float)[oa], np.asarray(a["y"], float)[oa]
+    zb, xb, yb = zb[ob], np.asarray(b["x"], float)[ob], np.asarray(b["y"], float)[ob]
+    lo, hi = max(za[0], zb[0]), min(za[-1], zb[-1])
+    menor = min(za[-1] - za[0], zb[-1] - zb[0])
+    if hi - lo < min(0.2, 0.5 * menor) - 1e-9 or (hi < lo):
+        return False
+    zz = np.linspace(lo, hi, max(2, int((hi - lo) / 0.05) + 1))
+    d = np.hypot(np.interp(zz, za, xa) - np.interp(zz, zb, xb), np.interp(zz, za, ya) - np.interp(zz, zb, yb))
+    lim = max(0.6 * max(float(np.median(a["r"])), float(np.median(b["r"]))), 0.05)
+    return bool(np.median(d) < lim)
 
 
-def detectar_rizoforos(xyz_n, stems, p, seed=0, existentes=()):
+def detectar_rizoforos(xyz_n, stems, p, seed=0, existentes=(), info=None):
     """Detector proprio de rizoforos em arco (nao altera os fustes). Devolve cadeias (formato de build_chains)
     sem duplicatas entre si nem contra `existentes`. Exploratorio."""
     if not stems:
@@ -229,7 +231,14 @@ def detectar_rizoforos(xyz_n, stems, p, seed=0, existentes=()):
         novas += _cadeias_do_fuste(xyz_n[sel], s, p, rng)
     novas.sort(key=lambda c: -len(c["z"]))
     final = []
+    n_dup = 0
     for c in novas:
-        if not any(_mesma_raiz(c, f, p) for f in final) and not any(_mesma_raiz(c, e, p) for e in existentes):
-            final.append(c)
+        if any(_mesma_raiz(c, f, p) for f in final):
+            continue
+        if any(_mesma_raiz(c, e, p) for e in existentes):
+            n_dup += 1
+            continue
+        final.append(c)
+    if info is not None:
+        info["duplicadas_com_existentes"] = n_dup
     return final

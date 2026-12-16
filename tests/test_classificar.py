@@ -101,3 +101,10 @@ def test_tabela_raizes_sem_arvore_id_e_vazia():
     d = _df([[1, 0, 0, 1, 1, 4.0, 4.0, 1.0, 0.01]]).drop(columns="arvore_id")
     assert len(tabela_raizes(d)) == 1
     assert len(tabela_raizes(_df([]))) == 0
+
+
+def test_tabela_raizes_so_sugere_onde_especie_e_interrogacao():
+    d = _df([[1, 0, 0, 5, 1, 4.0, 6.0, 1.0, 0.01], [2, 5, 5, 5, 1, 4.0, 6.0, 1.0, 0.01]])
+    d["sp"] = ["Av", "?"]
+    t = tabela_raizes(d).set_index("arvore_id")
+    assert t.loc[1, "sugestao_especie"] == "" and t.loc[2, "sugestao_especie"] == "Rh?"

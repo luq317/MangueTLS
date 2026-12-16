@@ -309,38 +309,42 @@ def filter_chains(chains, p, roots_out=None):
 
 # guardas do gemeo: razao minima de raios, inclinacao (graus) abaixo da qual o azimute e ruido, tolerancia de azimute (graus)
 _TWIN_RATIO, _TWIN_VERT, _TWIN_AZ = 0.75, 15.0, 30.0
+_TWIN_VARIA = 0.10   # m. Variacao maxima da distancia entre os eixos de 0,5 a 2,0 m (paralelismo)
 
 
 def _drop_twins(chains, p):
-    """Gemeos paralelos: duas cadeias com eixos a <= twin_radius (menor distancia horizontal entre os eixos ajustados,
-    amostrada de 0,5 a 2,0 m de altura a cada 0,25 m), de DAP parecido (razao de r_med >= 0,75) e paralelas (direcoes de
-    inclinacao dentro de 30 graus, ou ambas com inclinacao < 15 graus, onde o azimute e ruido) sao um so tronco medido
-    duas vezes. Descarta a MAIS inclinada (empate de inclinacao < 0,1 grau: a de pior ajuste, depois a de menos fatias).
-    Pares tratados do mais proximo ao mais distante. A cadeia descartada nao e raiz: some sem ir para roots_out.
-    twin_radius = 0 desliga."""
+    """Gemeos paralelos: duas cadeias com eixos a twin_radius ou menos (MEDIANA da distancia horizontal entre os
+    eixos ajustados, amostrada de 0,5 a 2,0 m de altura a cada 0,25 m), que se mantem PARALELOS (essa distancia varia
+    no maximo 0,10 m entre 0,5 e 2,0 m; um garfo em V, que se abre, nao e gemeo), de DAP parecido (razao de r_med
+    >= 0,75) e com a mesma inclinacao (azimutes de inclinacao dentro de 30 graus, ou ambas com inclinacao < 15 graus,
+    onde o azimute e ruido) sao um so tronco medido duas vezes. Descarta a MAIS inclinada (empate de inclinacao
+    < 0,1 grau: a de pior ajuste, depois a de menos fatias). Pares tratados do mais proximo ao mais distante.
+    A cadeia descartada nao e raiz: some sem ir para roots_out. twin_radius = 0 desliga.
+    Candidatos por cKDTree sobre a posicao do eixo a 1,3 m (raio twin_radius + _TWIN_VARIA + folga): o teste exato
+    abaixo decide, entao o resultado nao depende da arvore."""
     R = p.twin_radius
     if R <= 0 or len(chains) < 2:
         return chains
+    from scipy.spatial import cKDTree
     ax = [_axis(c) for c in chains]
     zs = np.arange(0.5, 2.0 + 1e-9, 0.25)
+    X = np.array([[np.polyval(bx, 1.3), np.polyval(by, 1.3)] for bx, by in ax])
     pairs = []
-    for i in range(len(chains)):
-        for j in range(i + 1, len(chains)):
-            a, b = chains[i], chains[j]
-            lo, hi = sorted((a["r_med"], b["r_med"]))
-            if lo < _TWIN_RATIO * hi:
+    for i, j in sorted(cKDTree(X).query_pairs(R + _TWIN_VARIA + 0.05)):
+        a, b = chains[i], chains[j]
+        lo, hi = sorted((a["r_med"], b["r_med"]))
+        if lo < _TWIN_RATIO * hi:
+            continue
+        (bxa, bya), (bxb, byb) = ax[i], ax[j]
+        dz = np.hypot(np.polyval(bxa, zs) - np.polyval(bxb, zs), np.polyval(bya, zs) - np.polyval(byb, zs))
+        if float(np.median(dz)) > R or float(dz.max() - dz.min()) > _TWIN_VARIA:
+            continue
+        if not (a["lean_deg"] < _TWIN_VERT and b["lean_deg"] < _TWIN_VERT):
+            da = math.atan2(bya[0], bxa[0]); db = math.atan2(byb[0], bxb[0])
+            dif = abs(math.degrees((da - db + math.pi) % (2 * math.pi) - math.pi))
+            if dif > _TWIN_AZ:
                 continue
-            (bxa, bya), (bxb, byb) = ax[i], ax[j]
-            d = float(np.min(np.hypot(np.polyval(bxa, zs) - np.polyval(bxb, zs),
-                                      np.polyval(bya, zs) - np.polyval(byb, zs))))
-            if d > R:
-                continue
-            if not (a["lean_deg"] < _TWIN_VERT and b["lean_deg"] < _TWIN_VERT):
-                da = math.atan2(bya[0], bxa[0]); db = math.atan2(byb[0], bxb[0])
-                dif = abs(math.degrees((da - db + math.pi) % (2 * math.pi) - math.pi))
-                if dif > _TWIN_AZ:
-                    continue
-            pairs.append((d, i, j))
+        pairs.append((float(np.median(dz)), i, j))
     drop = set()
     for d, i, j in sorted(pairs):
         if i in drop or j in drop:

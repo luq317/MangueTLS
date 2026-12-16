@@ -72,7 +72,8 @@ TABELA_COLS = ["arvore_id", "x", "y", "n_fustes", "n_rizoforos", "n_rizoforos_05
 
 def tabela_raizes(stems_df, p=None):
     """Uma linha por arvore com os totais dos rizoforos dos seus fustes. Exploratorio.
-    `sugestao_especie` = "Rh?" quando a arvore tem root_suggest_min ou mais rizoforos (root_suggest_min = 0 desliga)."""
+    `sugestao_especie` = "Rh?" quando a arvore tem root_suggest_min ou mais rizoforos (root_suggest_min = 0 desliga)
+    e a especie de todos os fustes ainda e "?" (se a coluna `sp` existe)."""
     import pandas as pd
     from .arvores import agrupar_fustes
     from .config import Params
@@ -90,6 +91,7 @@ def tabela_raizes(stems_df, p=None):
     for aid, g in d.groupby(ids, sort=True):
         n = int(g["n_rizoforos"].sum())
         dm = float((g["rizoforo_diam_med_cm"] * g["n_rizoforos"]).sum() / n) if n else 0.0
+        sp_ok = "sp" not in g.columns or bool((g["sp"].astype(str) == "?").all())  # so sugere onde a especie ainda e "?"
         linhas.append({
             "arvore_id": int(aid), "x": float(g["x"].mean()), "y": float(g["y"].mean()),
             "n_fustes": int(len(g)), "n_rizoforos": n,
@@ -97,7 +99,7 @@ def tabela_raizes(stems_df, p=None):
             "diam_max_cm": float(g["rizoforo_diam_max_cm"].max()),
             "alt_max_m": float(g["rizoforo_alt_max_m"].max()),
             "vol_0a4m_m3": float(g["rizoforo_vol_m3"].sum()),
-            "sugestao_especie": "Rh?" if p.root_suggest_min > 0 and n >= p.root_suggest_min else "",
+            "sugestao_especie": "Rh?" if sp_ok and p.root_suggest_min > 0 and n >= p.root_suggest_min else "",
             "exploratorio": "sim"})
     return pd.DataFrame(linhas, columns=TABELA_COLS)
 

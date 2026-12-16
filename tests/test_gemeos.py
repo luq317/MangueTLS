@@ -51,6 +51,21 @@ def test_gemeos_nao_paralelos_ou_dap_diferente_sobrevivem():
     assert len(_filtra([_cadeia(0, 0, 0.10, 3, 50), _cadeia(0.25, 0, 0.05, 3, 50)])) == 2
 
 
+def _v(sep0, lean):
+    """Dois fustes de mesmo DAP saindo de uma base e se abrindo (lean graus para lados opostos), sep0 m entre os eixos a 0,5 m."""
+    k = math.tan(math.radians(lean))
+    return [_cadeia(-(sep0 / 2 - 0.5 * k), 0, 0.10, lean=lean, az=180), _cadeia(sep0 / 2 - 0.5 * k, 0, 0.10, lean=lean, az=0)]
+
+
+def test_garfo_em_v_sobrevive():
+    # 12 graus para lados opostos: 0,25 m a 0,5 m de altura e ~0,9 m a 2 m
+    assert len(_filtra(_v(0.25, 12))) == 2
+    # garfo suave: a mediana da distancia fica dentro de 0,30 m, mas ela varia mais de 0,10 m (3 graus de cada lado)
+    assert len(_filtra(_v(0.14, 3.5))) == 2
+    # e dois fustes de mesma inclinacao e direcao (distancia constante) continuam gemeos
+    assert len(_filtra([_cadeia(0, 0, 0.10, 12, 90), _cadeia(0.22, 0, 0.10, 12, 90)])) == 1
+
+
 def test_gemeos_em_nuvem_sintetica():
     rng = np.random.default_rng(1)
     pts = []

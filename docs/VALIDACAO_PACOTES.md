@@ -236,19 +236,26 @@ não classificação de espécie.
 
 Diagnóstico: em F3, 14 dos 20 fustes extras eram "gêmeos paralelos" (dois fustes com eixos a 0,15 a 0,30 m, DAP quase igual, mesma direção, de 0,5 a cerca de 4 m de altura), que `_coincide` (`merge_radius` 0,12 m) não funde. A planilha de campo tem um tronco por indivíduo, mas o app mostrava vários DAP por árvore.
 
-Regra (`filter_chains`, última etapa, `twin_radius = 0,30 m`; 0 desliga): duas cadeias formam um par gêmeo quando a menor distância horizontal entre os eixos ajustados (de 0,5 a 2,0 m, passo 0,25 m) é <= `twin_radius`, a razão dos raios medianos é >= 0,75 e as direções de inclinação diferem até 30 graus (ou as duas têm inclinação < 15 graus, onde o azimute é ruído). Descarta-se a mais inclinada (empate: pior ajuste, depois menos fatias). Acima de 0,30 m o recall cai; por isso o limite fica em 0,30. A escolha das guardas (razão 0,75, 15 graus, 30 graus) veio dos dados reais: com razão 0,70 e 8/20 graus ficavam 252 fustes; sem guardas, 240 fustes, mas na I2 do app a razão 0,6 descartava um tronco real (recall 16 para 15 pareadas), o que 0,75 evita.
+Regra (`filter_chains`, última etapa, `twin_radius = 0,30 m`; 0 desliga). Duas cadeias formam um par gêmeo quando, nos eixos ajustados amostrados de 0,5 a 2,0 m de altura (passo 0,25 m):
+
+- a mediana da distância horizontal entre os eixos é <= `twin_radius`;
+- os eixos se mantêm paralelos: a distância varia no máximo 0,10 m nessa faixa (um garfo em V, que se abre, não é gêmeo);
+- a razão dos raios medianos é >= 0,75;
+- a inclinação é a mesma: azimutes de inclinação até 30 graus de diferença, ou as duas com inclinação < 15 graus (onde o azimute é ruído).
+
+Descarta-se a mais inclinada (empate: pior ajuste, depois menos fatias); a cadeia descartada não vira rizóforo. Acima de 0,30 m o recall cai; por isso o limite fica em 0,30. Os limiares vieram dos dados reais: a razão 0,6 descartava um tronco real na I2 do app (16 para 15 pareadas), e o teste de paralelismo (distância mediana em vez do mínimo, variação <= 0,10 m) deixa de fundir garfos em V com bases próximas, ao custo de 6 gêmeos a mais que ficam (254 em vez de 248 fustes), sem perder nenhuma árvore pareada.
 
 Cinco parcelas (params_v3 + sobrescritas, semente 0, `scripts/validar_pacotes.py`), antes (`twin_radius = 0`) e depois:
 
 | Métrica | Antes | Depois |
 |---|---|---|
-| Fustes (5 parcelas) | 272 | 248 |
+| Fustes (5 parcelas) | 272 | 254 |
 | Recall (pareadas / vivas) | 0,864 (159/184) | 0,864 (159/184) |
-| Falsos positivos | 99 | 76 |
-| Precisão | 0,636 | 0,694 |
+| Falsos positivos | 99 | 81 |
+| Precisão | 0,636 | 0,681 |
 | RMSE do DAP (cm, 128 pares) | 5,335 | 5,327 |
-| Fustes por parcela (H2, I2, F3, F2_2023, F2_2024) | 29, 32, 73, 91, 47 | 29, 30, 55, 87, 47 |
-| F3: fustes / árvores / árvores com 2+ fustes | 73 / 53 / 19 | 55 / 52 / 3 |
+| Fustes por parcela (H2, I2, F3, F2_2023, F2_2024) | 29, 32, 73, 91, 47 | 29, 32, 56, 90, 47 |
+| F3: fustes / árvores / árvores com 2+ fustes | 73 / 53 / 19 | 56 / 52 / 4 |
 
 Números congelados que mudaram nos testes de regressão com dados reais (antes -> depois; recall e pareadas não mudam em nenhuma parcela, RMSE não sobe):
 
@@ -256,8 +263,7 @@ Números congelados que mudaram nos testes de regressão com dados reais (antes 
 |---|---|---|---|
 | leitor canônico, F3 | RMSE do DAP (cm) | 3,573 | 3,555 |
 | app, F3 | RMSE do DAP (cm) | 3,62395 | 3,58903 |
-| app, F3 | falsos positivos | 24 | 6 |
-| app, F2_2023 | falsos positivos | 59 | 54 |
+| app, F3 | falsos positivos | 24 | 7 |
 | app, I2 | falsos positivos | 8 | 7 |
 
-Ressalva: um par genuíno de troncos paralelos a menos de 0,30 m, de DAP parecido, pode ser fundido em um só (veja LIMITACOES.md). Resta F2_2023 com 51 falsos positivos, que não são gêmeos.
+Ressalva: um par genuíno de troncos paralelos a menos de 0,30 m, de DAP parecido, pode ser fundido em um só (veja LIMITACOES.md). Resta F2_2023 com 54 falsos positivos, que não são gêmeos.

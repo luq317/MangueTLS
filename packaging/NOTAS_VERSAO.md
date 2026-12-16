@@ -1,8 +1,9 @@
-## MangueTLS 0.4.0b3 (em desenvolvimento)
+## MangueTLS 0.4.0b3 (16/12/2026)
 
-**Terceira versão de teste, ainda em desenvolvimento: guarda e mede os rizóforos (raízes-escora) de cada árvore, classifica os pontos e sugere "Rh?". Tudo sobre raízes é exploratório.** Se você só quer usar o programa no trabalho, continue com a versão 0.3.0 até a versão final sair.
+**Terceira versão de teste: guarda e mede os rizóforos (raízes-escora) de cada árvore, classifica os pontos e sugere "Rh?". Tudo sobre raízes é exploratório.** Se você só quer usar o programa no trabalho, continue com a versão 0.3.0 até a versão final sair.
 
 ### Novidades
+- **Menos fustes duplicados.** Fustes paralelos a até 0,30 m um do outro, com DAP parecido, passam a contar como um só (`twin_radius`; 0 desliga). Nas 5 parcelas de teste: 272 para 254 fustes, recall igual (0,864) e falsos positivos 99 para 81. Dois troncos paralelos de verdade e muito juntos podem ser fundidos; confira na tela.
 - **Rizóforos por árvore (exploratório).** O programa passa a guardar as raízes em arco que antes descartava e a ligá-las ao tronco mais próximo (até 1 m). A planilha `raizes.csv` tem uma linha por árvore, com número, diâmetro, altura e volume de 0 a 4 m, e a coluna `exploratorio` sempre `sim`. Na vista 3D, *Mostrar raízes* liga e desliga os rizóforos em marrom escuro.
 - **Passo 4: classes.** *Classificar pontos* separa solo, tronco, raiz e outro; *Ver por classe* pinta a nuvem. O LAZ exportado leva a classe de cada ponto, com códigos próprios do MangueTLS (1 outro, 2 solo, 3 tronco, 4 raiz; não são os da ASPRS).
 - **"Rh?" na coluna Sug.** Aparece quando a árvore tem 3 ou mais rizóforos. É um indício fraco e **nunca muda a espécie sozinho**: você precisa clicar para aplicar. `root_suggest_min = 0` desliga.

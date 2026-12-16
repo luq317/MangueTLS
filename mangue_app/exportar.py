@@ -198,12 +198,7 @@ def exportar(sess, pasta, nome, planilha=None, aba=None, progresso=None, classe=
     zn = sess.xyz_n[:, 2]
     lab = label_points(sess.xyz_n, ativas, sess.p)
     laz = pasta / "nuvem_rotulada.laz"
-    write_labeled_las(laz, sess.xyz_ground + sess.origin, lab, zn)
-    cls = np.asarray(classe, np.uint8)
-    import laspy
-    las = laspy.read(str(laz))
-    las.classification = cls
-    las.write(str(laz))
+    write_labeled_las(laz, sess.xyz_ground + sess.origin, lab, zn, classe=np.asarray(classe, np.uint8))
     n_rot = int((lab > 0).sum())
     if n_rot == 0:
         avisos.append("Nenhum ponto da nuvem ficou ligado a uma arvore no LAZ (as arvores sao so as adicionadas na mao, sem eixo medido na nuvem).")

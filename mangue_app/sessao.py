@@ -182,6 +182,7 @@ class Sessao:
         self.stems = []          # lista de dicts
         self._classe = None      # classe por ponto de xyz_n (uint8); ver a propriedade classe
         self._classe_chave = None
+        self.geo = 0             # revisao da geometria (remedir, adicionar, juntar, separar, remover, desfazer): invalida a classe
         self.usuario = ""        # nome livre de quem corrige (opcional); vai em cada registro de correcao
         self.rev = 0             # contador de revisao das arvores: a segunda aba com lista velha e recusada
         self.arvores_desatualizadas = False  # o recorte mudou depois da deteccao
@@ -633,7 +634,7 @@ class Sessao:
     def set_attr(self, sid, **kw):
         s = self.stems[sid - 1]
         if any(s.get(k) != v for k, v in kw.items()):
-            self._empilhar()  # uma correcao = um passo de desfazer, mesmo com varios campos
+            self._empilhar(geo="deleted" in kw)  # uma correcao = um passo de desfazer, mesmo com varios campos
         for k, v in kw.items():
             if s.get(k) != v:
                 self.log.append(dict(t=time.strftime("%H:%M:%S"), acao=k, id=sid, de=s.get(k), para=v))
@@ -644,7 +645,7 @@ class Sessao:
         mudam = [i for i in ids if any(self.stems[i - 1].get(k) != v for k, v in kw.items())]
         if not mudam:
             return 0
-        self._empilhar()
+        self._empilhar(geo="deleted" in kw)
         for sid in mudam:
             s = self.stems[sid - 1]
             for k, v in kw.items():
@@ -701,7 +702,7 @@ class Sessao:
     def classe(self):
         """Classe por ponto de xyz_n (uint8: 1 outro, 2 solo, 3 tronco, 4 raiz) ou None. Vale so para o solo e as arvores com que foi
         calculada: qualquer correcao (rev), mudanca de recorte ou solo novo a invalida."""
-        if self._classe is None or self._classe_chave != (id(self.xyz_n), self.rev):
+        if self._classe is None or self._classe_chave != (id(self.xyz_n), self.geo):
             return None
         return self._classe
 
@@ -715,7 +716,7 @@ class Sessao:
         progress(0.1, "Classificando os pontos (solo, tronco, raiz)")
         ativos = [s for s in self.stems if not s.get("deleted")]
         cls = classificar_pontos(self.xyz_n, ativos, self.p)
-        self._classe, self._classe_chave = cls, (id(self.xyz_n), self.rev)
+        self._classe, self._classe_chave = cls, (id(self.xyz_n), self.geo)
         n = np.bincount(cls, minlength=5)
         progress(1.0, "Pronto")
         return dict(contagem=dict(solo=int(n[CLASSE_SOLO]), tronco=int(n[CLASSE_TRONCO]), raiz=int(n[CLASSE_RAIZ]), outro=int(n[CLASSE_OUTRO])), total=int(len(cls)))
@@ -763,8 +764,11 @@ class Sessao:
         return best
 
     # ---------- desfazer, recorte e estado do projeto (novos) ----------
-    def _empilhar(self):
-        """Guarda o estado atual (arvores e recorte) antes de uma correcao (desfazer ilimitado na sessao)."""
+    def _empilhar(self, geo=True):
+        """Guarda o estado atual (arvores e recorte) antes de uma correcao (desfazer ilimitado na sessao).
+        geo=False: a correcao nao muda a geometria (so especie, condicao, notas) e nao invalida a classe dos pontos."""
+        if geo:
+            self.geo += 1
         self._desfazer.append((copy.deepcopy(self.stems), len(self.log), copy.deepcopy(self.crop), self.arvores_desatualizadas))
         self.rev += 1
 
@@ -774,6 +778,7 @@ class Sessao:
             return None
         self.stems, n_log, crop, self.arvores_desatualizadas = self._desfazer.pop()
         self.rev += 1
+        self.geo += 1
         desfeitas = self.log[n_log:]
         del self.log[n_log:]
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="desfazer", desfeitas=len(desfeitas)))
@@ -872,7 +877,8 @@ class Sessao:
         df["chao_medido"] = ["nao" if "GROUND_UNMEASURED" in f else "sim" for f in fl]
         df["altura_estimada"] = ["sim" if "HEIGHT_ESTIMATED" in f else "nao" for f in fl]
         # sugestao de especie (exploratoria): Rhizophora quando a arvore (todos os fustes juntos) tem root_suggest_min ou mais rizoforos e a especie e "?"
-        tot = df.groupby("arvore_id")["n_rizoforos"].transform("sum") if len(df) else df["n_rizoforos"]
+        vivos = df["n_rizoforos"].where(~df["deleted"].astype(bool), 0)  # fustes removidos nao contam (como em raizes.csv)
+        tot = vivos.groupby(df["arvore_id"]).transform("sum") if len(df) else df["n_rizoforos"]
         df["sugestao_especie"] = np.where((df["sp"] == "?") & (tot >= self.p.root_suggest_min), "Rh?", "")
         return df
 

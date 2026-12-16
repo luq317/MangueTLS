@@ -714,3 +714,38 @@ def test_classes_amostra_binario(cli):
     assert cab["modo"] == "classe" and cab["n"] <= 5000
     valor = np.frombuffer(r.content[i + 1 + cab["n"] * 12:], np.uint8)
     assert len(valor) == cab["n"] and set(np.unique(valor)) <= {1, 2, 3, 4}
+
+
+# ---------------------------------------------------------------- fix round 1
+
+def test_sugestao_ignora_fusto_removido(cli):
+    s = _sess(cli)
+    a, b = s.stems[0], s.stems[1]
+    g = {"z": [0.5, 1.0], "x": [0.0, 0.0], "y": [0.0, 0.0], "r": [0.03, 0.03]}
+    um = dict(diam_cm=6.0, compr_m=0.5, alt_max_m=1.0, vol_m3=0.001, no_nivel_05=True, geom=g)
+    for x in (a, b):
+        x["_rizoforos"] = [um, um]; x["n_rizoforos"] = 2; x["sp"] = "?"; x["deleted"] = False
+    b["arvore_id"] = a["arvore_id"]
+    t = s.tabela().set_index("stem_id")
+    assert t.loc[a["stem_id"], "sugestao_especie"] == "Rh?"
+    b["deleted"] = True
+    t = s.tabela().set_index("stem_id")
+    assert t.loc[a["stem_id"], "sugestao_especie"] == ""
+    assert s.tabela_raizes().set_index("arvore_id").loc[a["arvore_id"], "sugestao_especie"] == ""
+
+
+def test_classe_sobrevive_a_especie_e_cai_em_geometria(cli):
+    s = _sess(cli)
+    s.classificar()
+    assert s.classe is not None
+    sid = arvores(cli)[0]["stem_id"]
+    assert cli.patch(f"/api/arvores/{sid}", json=dict(sp="Av")).status_code == 200
+    assert s.classe is not None
+    assert cli.patch(f"/api/arvores/{sid}", json=dict(deleted=True)).status_code == 200
+    assert s.classe is None
+    s.classificar()
+    assert cli.patch(f"/api/arvores/{sid}", json=dict(deleted=False)).status_code == 200
+    assert s.classe is None
+    s.classificar()
+    ok = next(a["stem_id"] for a in arvores(cli) if cli.post(f"/api/arvores/{a['stem_id']}/remedir", json=dict(h=1.0)).status_code == 200)
+    assert s.classe is None

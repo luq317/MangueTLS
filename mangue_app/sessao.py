@@ -10,6 +10,8 @@ from matplotlib.path import Path as MplPath
 from .registro import Cronometro, interpreta_linha
 from tls_mangue.config import Params
 from tls_mangue.arvores import agrupar_fustes, tabela_arvores
+from tls_mangue.classificar import classificar_pontos, CLASSE_OUTRO, CLASSE_SOLO, CLASSE_TRONCO, CLASSE_RAIZ
+from tls_mangue.raizes import COLUNAS as COLUNAS_RAIZ, tabela_raizes
 from tls_mangue.io_clouds import read_cloud, thin_voxel
 from tls_mangue.preprocess import preprocess
 from tls_mangue.ground import build_dtm, chao_medido, normalize_height
@@ -146,6 +148,11 @@ def desloca_estado(d, dx, dy):
             if a.get(k):
                 a[k] = [float(v) for v in a[k]]
                 a[k][-1] += delta  # o ultimo coeficiente de np.polyval e o termo constante
+        for rz in a.get("_rizoforos") or []:  # geometria dos rizoforos (x, y por ponto da cadeia)
+            g = rz.get("geom") or {}
+            for k, delta in (("x", dx), ("y", dy)):
+                if g.get(k) is not None:
+                    g[k] = [float(v) + delta for v in g[k]]
     for r in d.get("correcoes", []):
         if isinstance(r, dict) and r.get("x") is not None and r.get("y") is not None:
             r["x"], r["y"] = round(float(r["x"]) + dx, 2), round(float(r["y"]) + dy, 2)
@@ -173,6 +180,8 @@ class Sessao:
         self.dtm = None
         self.report = {}
         self.stems = []          # lista de dicts
+        self._classe = None      # classe por ponto de xyz_n (uint8); ver a propriedade classe
+        self._classe_chave = None
         self.usuario = ""        # nome livre de quem corrige (opcional); vai em cada registro de correcao
         self.rev = 0             # contador de revisao das arvores: a segunda aba com lista velha e recusada
         self.arvores_desatualizadas = False  # o recorte mudou depois da deteccao
@@ -443,6 +452,7 @@ class Sessao:
         self.lacuna_solo = self._lacuna_solo()
         self.report = dict(pre=rep_pre, ground=rep_g)
         self.solo_pendente = False
+        self._classe = None
         return self.report
 
     def _lacuna_solo(self):
@@ -615,7 +625,7 @@ class Sessao:
                  basal_area_m2=math.pi * r ** 2, quality=0.7 if dbh_manual is None else 0.5, n_slices=1, n_slices_dbh=1, z_min=h, z_max=h, lean_deg=0.0,
                  circle_rmse_cm=100 * rmse if rmse == rmse else float("nan"), arc_deg=arc, radius_cv=float("nan"), flags=";".join(flags_m), stem_id=sid,
                  _bx=[cx], _by=[cy], _r=r, sp="?", cond="?", deleted=False, origem="manual",
-                 arvore_id=self._novo_arvore_id())
+                 arvore_id=self._novo_arvore_id(), _rizoforos=[], **{c: 0 for c in COLUNAS_RAIZ})
         self.stems.append(s)
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="adicionar", id=sid, x=round(cx, 2), y=round(cy, 2), dbh=round(200 * r, 2)))
         return s
@@ -686,6 +696,52 @@ class Sessao:
         s["arvore_id"] = self._novo_arvore_id()
         self.log.append(dict(t=time.strftime("%H:%M:%S"), acao="separar", id=sid, de=de, para=s["arvore_id"]))
 
+    # ---------- raizes e classes de pontos (exploratorio) ----------
+    @property
+    def classe(self):
+        """Classe por ponto de xyz_n (uint8: 1 outro, 2 solo, 3 tronco, 4 raiz) ou None. Vale so para o solo e as arvores com que foi
+        calculada: qualquer correcao (rev), mudanca de recorte ou solo novo a invalida."""
+        if self._classe is None or self._classe_chave != (id(self.xyz_n), self.rev):
+            return None
+        return self._classe
+
+    def classificar(self, progress=None):
+        """Classifica os pontos de xyz_n em solo, tronco, raiz e outro (fustes nao removidos). Guarda self.classe e devolve
+        {contagem: {solo, tronco, raiz, outro}, total}."""
+        progress = progress or (lambda f, msg="": None)
+        if self.xyz_n is None and not self.solo_pendente:
+            raise ErroSessao("Rode o solo (MDT e altura) antes de classificar os pontos.", 409)
+        self.garantir_solo()  # projeto reaberto: refaz o solo na primeira vez que precisa dele
+        progress(0.1, "Classificando os pontos (solo, tronco, raiz)")
+        ativos = [s for s in self.stems if not s.get("deleted")]
+        cls = classificar_pontos(self.xyz_n, ativos, self.p)
+        self._classe, self._classe_chave = cls, (id(self.xyz_n), self.rev)
+        n = np.bincount(cls, minlength=5)
+        progress(1.0, "Pronto")
+        return dict(contagem=dict(solo=int(n[CLASSE_SOLO]), tronco=int(n[CLASSE_TRONCO]), raiz=int(n[CLASSE_RAIZ]), outro=int(n[CLASSE_OUTRO])), total=int(len(cls)))
+
+    def garantir_classe(self, progress=None):
+        if self.classe is None:
+            self.classificar(progress)
+        return self.classe
+
+    def raizes_para_tela(self):
+        """Rizoforos dos fustes nao removidos: [{stem_id, arvore_id, geom: {z, x, y, r}}], sem as medidas escalares."""
+        self._garante_arvore_id()
+        out = []
+        for s in self.stems:
+            if s.get("deleted"):
+                continue
+            for rz in s.get("_rizoforos") or []:
+                out.append(dict(stem_id=int(s["stem_id"]), arvore_id=int(s["arvore_id"]), geom=rz["geom"]))
+        return out
+
+    def tabela_raizes(self):
+        """raizes.csv: uma linha por arvore (fustes nao removidos). Exploratorio."""
+        df = self.tabela()
+        df = df[~df.deleted.astype(bool)] if len(df) else df
+        return tabela_raizes(df, self.p)
+
     def tabela_arvores(self):
         """Uma linha por arvore (fustes nao removidos), no formato da planilha de arvores."""
         df = self.tabela()
@@ -731,6 +787,7 @@ class Sessao:
         """O solo calculado era de outro recorte: descarta e marca para refazer sob demanda."""
         tinha = self.xyz_n is not None
         self.xyz_n = self.xyz_ground = self.dtm = None
+        self._classe = None
         self.lacuna_solo = None
         self.solo_pendente = tinha or self.solo_pendente
 
@@ -796,6 +853,7 @@ class Sessao:
         self.arvores_desatualizadas = bool(d.get("arvores_desatualizadas", False))
         self._desfazer = []
         self.xyz_n = self.xyz_ground = self.dtm = None
+        self._classe = None
         self.solo_pendente = bool(self.stems)
 
     # ---------- 5. resumo e exportacao ----------
@@ -804,6 +862,8 @@ class Sessao:
         cols = ["stem_id", "arvore_id", "sp", "cond", "dbh_cm", "dbh_height_m", "height_m", "basal_area_m2", "quality", "flags", "origem", "deleted", "x", "y", "circle_rmse_cm", "arc_deg",
                 "lean_deg", "lean_az_deg", "axis_dx", "axis_dy", "axis_dz"]
         df = pd.DataFrame([{k: s.get(k) for k in cols} for s in self.stems], columns=cols)
+        for c in COLUNAS_RAIZ:  # fuste adicionado a mao ou projeto da 0.4.0b2: sem medida de raiz = 0
+            df[c] = [s.get(c) or 0 for s in self.stems]
         if len(df):
             df["x_utm"] = df.x + self.origin[0]; df["y_utm"] = df.y + self.origin[1]
         # marcas de confianca, derivadas das flags: baixa = esparso (LOW_DENSITY) ou a revisar (REVIEW); chao so interpolado; altura pela copa
@@ -811,6 +871,9 @@ class Sessao:
         df["confianca"] = ["baixa" if {"LOW_DENSITY", "REVIEW"} & f else "normal" for f in fl]
         df["chao_medido"] = ["nao" if "GROUND_UNMEASURED" in f else "sim" for f in fl]
         df["altura_estimada"] = ["sim" if "HEIGHT_ESTIMATED" in f else "nao" for f in fl]
+        # sugestao de especie (exploratoria): Rhizophora quando a arvore (todos os fustes juntos) tem root_suggest_min ou mais rizoforos e a especie e "?"
+        tot = df.groupby("arvore_id")["n_rizoforos"].transform("sum") if len(df) else df["n_rizoforos"]
+        df["sugestao_especie"] = np.where((df["sp"] == "?") & (tot >= self.p.root_suggest_min), "Rh?", "")
         return df
 
     def tabela_revisao(self, ordenar=None, ordem="asc"):

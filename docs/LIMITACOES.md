@@ -61,6 +61,7 @@ Regras novas de medição (pacotes 2 e 3):
 - **Espécie e condição (viva ou morta)** são marcadas à mão. A cor e a intensidade do arquivo aparecem na vista (*Cor real* e *Intensidade*), mas não entram em nenhum cálculo. Se o arquivo não tem cor ou intensidade, o botão fica desligado.
 - **Pneumatóforos**: não são medidos. O volume de raízes é exploratório (veja a seção sobre raízes acima).
 - **Árvores com vários troncos**: fustes a menos de 0,5 m na base são agrupados em uma árvore (coluna `arvore_id`). A planilha `arvores_por_arvore.csv` tem uma linha por árvore (DAPs dos fustes em `dbhs_cm`, DAP equivalente e área basal somada). Fustes mais afastados contam como árvores separadas; confira o agrupamento no passo 5. O DAP médio da parcela ainda usa o fuste de área basal média.
+- **Fustes gêmeos paralelos**: dois fustes de DAP parecido, com eixos a até 0,30 m e mesma direção, são tratados como um tronco medido duas vezes e fica só o menos inclinado. Um par genuíno de troncos paralelos mais próximo que 0,30 m pode ser fundido em um só; use `twin_radius = 0` para desligar.
 - **Mac com processador Intel e Linux**: não há instalador. Use o [código-fonte](DESENVOLVIMENTO.md).
 - **Instaladores sem assinatura digital**: o Windows e o Mac mostram um aviso de segurança na primeira vez (veja o [Manual](MANUAL.md#1-instalar)).
 

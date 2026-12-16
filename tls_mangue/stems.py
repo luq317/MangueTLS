@@ -277,7 +277,8 @@ def _axis(ch):
 
 
 def filter_chains(chains, p, roots_out=None):
-    """Remove cadeias curtas, muito inclinadas e raizes-escora (cadeias finas que encostam em um tronco mais grosso)."""
+    """Remove cadeias curtas, muito inclinadas e raizes-escora (cadeias finas que encostam em um tronco mais grosso),
+    duplicatas coincidentes e, por fim, gemeos paralelos (ver _drop_twins, controlado por p.twin_radius)."""
     keep = []
     for ch in chains:
         n = len(ch["z"])
@@ -303,7 +304,55 @@ def filter_chains(chains, p, roots_out=None):
     for c in out:
         if not any(_coincide(c, f, p) for f in final):
             final.append(c)
-    return final
+    return _drop_twins(final, p)
+
+
+# guardas do gemeo: razao minima de raios, inclinacao (graus) abaixo da qual o azimute e ruido, tolerancia de azimute (graus)
+_TWIN_RATIO, _TWIN_VERT, _TWIN_AZ = 0.75, 15.0, 30.0
+
+
+def _drop_twins(chains, p):
+    """Gemeos paralelos: duas cadeias com eixos a <= twin_radius (menor distancia horizontal entre os eixos ajustados,
+    amostrada de 0,5 a 2,0 m de altura a cada 0,25 m), de DAP parecido (razao de r_med >= 0,75) e paralelas (direcoes de
+    inclinacao dentro de 30 graus, ou ambas com inclinacao < 15 graus, onde o azimute e ruido) sao um so tronco medido
+    duas vezes. Descarta a MAIS inclinada (empate de inclinacao < 0,1 grau: a de pior ajuste, depois a de menos fatias).
+    Pares tratados do mais proximo ao mais distante. A cadeia descartada nao e raiz: some sem ir para roots_out.
+    twin_radius = 0 desliga."""
+    R = p.twin_radius
+    if R <= 0 or len(chains) < 2:
+        return chains
+    ax = [_axis(c) for c in chains]
+    zs = np.arange(0.5, 2.0 + 1e-9, 0.25)
+    pairs = []
+    for i in range(len(chains)):
+        for j in range(i + 1, len(chains)):
+            a, b = chains[i], chains[j]
+            lo, hi = sorted((a["r_med"], b["r_med"]))
+            if lo < _TWIN_RATIO * hi:
+                continue
+            (bxa, bya), (bxb, byb) = ax[i], ax[j]
+            d = float(np.min(np.hypot(np.polyval(bxa, zs) - np.polyval(bxb, zs),
+                                      np.polyval(bya, zs) - np.polyval(byb, zs))))
+            if d > R:
+                continue
+            if not (a["lean_deg"] < _TWIN_VERT and b["lean_deg"] < _TWIN_VERT):
+                da = math.atan2(bya[0], bxa[0]); db = math.atan2(byb[0], bxb[0])
+                dif = abs(math.degrees((da - db + math.pi) % (2 * math.pi) - math.pi))
+                if dif > _TWIN_AZ:
+                    continue
+            pairs.append((d, i, j))
+    drop = set()
+    for d, i, j in sorted(pairs):
+        if i in drop or j in drop:
+            continue
+        a, b = chains[i], chains[j]
+        if abs(a["lean_deg"] - b["lean_deg"]) >= 0.1:
+            worse = i if a["lean_deg"] > b["lean_deg"] else j
+        else:
+            qa = (float(np.mean(a["rmse"])), -len(a["z"])); qb = (float(np.mean(b["rmse"])), -len(b["z"]))
+            worse = i if qa > qb else j
+        drop.add(worse)
+    return [c for k, c in enumerate(chains) if k not in drop]
 
 
 def _is_root(a, others, p):

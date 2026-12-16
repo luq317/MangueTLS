@@ -231,3 +231,33 @@ por árvore (1 contra 0) mal separa as espécies; parte das cadeias novas é ru�
 árvores vizinhas atribuídas ao fuste mais próximo). Nas imagens, a árvore com mais rizóforos de SCO1 passou de 1 para 7
 e várias seguem raízes em arco visíveis; ainda há raízes visíveis sem captura. "Rh?" continua sendo indício exploratório,
 não classificação de espécie.
+
+## Gêmeos paralelos (twin_radius)
+
+Diagnóstico: em F3, 14 dos 20 fustes extras eram "gêmeos paralelos" (dois fustes com eixos a 0,15 a 0,30 m, DAP quase igual, mesma direção, de 0,5 a cerca de 4 m de altura), que `_coincide` (`merge_radius` 0,12 m) não funde. A planilha de campo tem um tronco por indivíduo, mas o app mostrava vários DAP por árvore.
+
+Regra (`filter_chains`, última etapa, `twin_radius = 0,30 m`; 0 desliga): duas cadeias formam um par gêmeo quando a menor distância horizontal entre os eixos ajustados (de 0,5 a 2,0 m, passo 0,25 m) é <= `twin_radius`, a razão dos raios medianos é >= 0,75 e as direções de inclinação diferem até 30 graus (ou as duas têm inclinação < 15 graus, onde o azimute é ruído). Descarta-se a mais inclinada (empate: pior ajuste, depois menos fatias). Acima de 0,30 m o recall cai; por isso o limite fica em 0,30. A escolha das guardas (razão 0,75, 15 graus, 30 graus) veio dos dados reais: com razão 0,70 e 8/20 graus ficavam 252 fustes; sem guardas, 240 fustes, mas na I2 do app a razão 0,6 descartava um tronco real (recall 16 para 15 pareadas), o que 0,75 evita.
+
+Cinco parcelas (params_v3 + sobrescritas, semente 0, `scripts/validar_pacotes.py`), antes (`twin_radius = 0`) e depois:
+
+| Métrica | Antes | Depois |
+|---|---|---|
+| Fustes (5 parcelas) | 272 | 248 |
+| Recall (pareadas / vivas) | 0,864 (159/184) | 0,864 (159/184) |
+| Falsos positivos | 99 | 76 |
+| Precisão | 0,636 | 0,694 |
+| RMSE do DAP (cm, 128 pares) | 5,335 | 5,327 |
+| Fustes por parcela (H2, I2, F3, F2_2023, F2_2024) | 29, 32, 73, 91, 47 | 29, 30, 55, 87, 47 |
+| F3: fustes / árvores / árvores com 2+ fustes | 73 / 53 / 19 | 55 / 52 / 3 |
+
+Números congelados que mudaram nos testes de regressão com dados reais (antes -> depois; recall e pareadas não mudam em nenhuma parcela, RMSE não sobe):
+
+| Teste | Número | Antes | Depois |
+|---|---|---|---|
+| leitor canônico, F3 | RMSE do DAP (cm) | 3,573 | 3,555 |
+| app, F3 | RMSE do DAP (cm) | 3,62395 | 3,58903 |
+| app, F3 | falsos positivos | 24 | 6 |
+| app, F2_2023 | falsos positivos | 59 | 54 |
+| app, I2 | falsos positivos | 8 | 7 |
+
+Ressalva: um par genuíno de troncos paralelos a menos de 0,30 m, de DAP parecido, pode ser fundido em um só (veja LIMITACOES.md). Resta F2_2023 com 51 falsos positivos, que não são gêmeos.

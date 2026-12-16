@@ -63,6 +63,7 @@
   "rizo_cluster_min": 5,
   "multi_stem_dist": 0.5,
   "merge_radius": 0.12,
+  "twin_radius": 0.30,
   "dbh_height": 1.3,
   "adaptive_dbh": true,
   "stable_window": 4,

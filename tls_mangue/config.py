@@ -76,6 +76,7 @@ class Params:
     rizo_cluster_min: int = 5       # pontos minimos do aglomerado
     multi_stem_dist: float = 0.5    # m. Fustes com bases mais proximas que isso formam uma arvore
     merge_radius: float = 0.12      # m. Cadeias mais proximas que isso sao duplicatas
+    twin_radius: float = 0.30       # m. Gemeos paralelos (eixos a <= isso, DAP parecido, mesma direcao): fica o menos inclinado. 0 desliga
 
     # ---- 5. DAP (altura de medicao adaptativa) ----
     dbh_height: float = 1.3         # m. Altura padrao de medicao

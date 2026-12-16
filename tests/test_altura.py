@@ -42,19 +42,21 @@ def test_altura_com_solo_inclinado():
 
 
 def test_vao_de_1_2_m_no_tronco():
+    # opcional: height_gap maior que o padrao (0,75) atravessa o vao
     rng = np.random.default_rng(2)
-    st = _mede(_solo(), np.vstack([_tronco(rng, 4.0, 4.0, 0.0, 6.0), _tronco(rng, 4.0, 4.0, 7.2, 12.0)]))
+    st = _mede(_solo(), np.vstack([_tronco(rng, 4.0, 4.0, 0.0, 6.0), _tronco(rng, 4.0, 4.0, 7.2, 12.0)]), p=Params(height_gap=1.5))
     assert len(st) == 1
     assert abs(st[0]["height_m"] - 12.0) < 0.3
     assert "HEIGHT_ESTIMATED" not in st[0]["flags"].split(";")
 
 
 def test_copa_estimada():
+    # opcional: height_crown_max > 0 liga a copa (padrao desligado)
     rng = np.random.default_rng(3)
     n = 80
     copa = np.column_stack([4.0 + rng.uniform(-0.4, 0.4, n), 4.0 + rng.uniform(-0.4, 0.4, n), 5.0 + rng.uniform(5.5, 8.5, n)])
     copa[0, 2] = 5.0 + 8.5
-    st = _mede(_solo(), np.vstack([_tronco(rng, 4.0, 4.0, 0.0, 5.0), copa]))
+    st = _mede(_solo(), np.vstack([_tronco(rng, 4.0, 4.0, 0.0, 5.0), copa]), p=Params(height_gap=1.5, height_crown_max=4.0))
     assert len(st) == 1
     assert abs(st[0]["height_m"] - 8.5) < 0.5
     assert "HEIGHT_ESTIMATED" in st[0]["flags"].split(";")
@@ -70,7 +72,7 @@ def test_chao_nao_medido():
 
 def test_defaults_e_app_nao_sobrescreve():
     assert Params().ground_regional_tol == 0.6
-    assert Params().height_gap == 1.5 and Params().ground_base_radius == 0.5
+    assert Params().height_gap == 0.75 and Params().height_crown_max == 0.0 and Params().height_from_base and Params().ground_base_radius == 0.5
     src = (pathlib.Path(__file__).parent.parent / "mangue_app" / "sessao.py").read_text(encoding="utf-8")
     assert "ground_regional_tol" not in src
 

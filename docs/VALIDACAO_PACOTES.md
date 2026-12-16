@@ -82,7 +82,7 @@ pareiam com o campo), as frações de marcas e o RMSE/viés da altura contra a a
 Referência ("antes") = pacote 2: `root_margin 0,30`, `max_lean_deg 40`, `tilt_min_deg 10` e, do pacote 3,
 `sparse_min_points=0`, `ground_regional_tol=0`, `height_crown_max=0`, `height_gap 0,6` (valor fixado no `params_v3.json`).
 Reproduz os números do pacote 2 (recall 0,8315, FP 98, RMSE 4,036). "Depois" = padrões do pacote 3
-(`root_margin 0,30`, `tilt_min_deg 10`, `height_gap 1,5`, `ground_regional_tol 0,6` e filtros esparsos padrão).
+(`root_margin 0,30`, `tilt_min_deg 10`, `ground_regional_tol 0,6`, filtros esparsos padrão; a altura foi reavaliada depois, ver a seção Altura).
 Portão: recall >= 0,8215 e RMSE do DAP <= 4,236 cm contra o pacote 2; precisão não pode cair mais de ~0,01.
 
 ## Totais (motor, polígono)
@@ -90,12 +90,11 @@ Portão: recall >= 0,8215 e RMSE do DAP <= 4,236 cm contra o pacote 2; precisão
 | Cenário | Recall | Precisão | FP | RMSE DAP | Viés DAP | Altura: n / RMSE / viés (m) | Borda: árvores / pareadas | Portão |
 |---|---|---|---|---|---|---|---|---|
 | antes (pacote 2) | 0,8315 | 0,629 | 98 | 4,036 | +0,889 | 124 / 1,99 / +0,35 | 111 / 64 | -- |
-| depois (pacote 3 completo, adotado) | 0,8641 | 0,636 | 99 | 3,570 | +0,872 | 128 / 3,06 / +1,73 | 117 / 70 | passa |
+| depois (pacote 3 completo; altura: `height_gap 1,5` + copa, não adotada) | 0,8641 | 0,636 | 99 | 3,570 | +0,872 | 128 / 3,06 / +1,73 | 117 / 70 | passa |
 | depois, `ground_regional_tol 0` | 0,8533 | 0,601 | 113 | 3,651 | +0,942 | 127 / 3,01 / +1,77 | 130 / 68 | passa (precisão -0,03) |
-| depois, `height_gap 0,6` (o do `params_v3`) | 0,8641 | 0,636 | 99 | 3,570 | +0,872 | 128 / 2,39 / +0,96 | 117 / 70 | passa |
-| depois, `height_gap 1,5`, sem copa (`height_crown_max 0`) | 0,8641 | 0,636 | 99 | 3,570 | +0,872 | 128 / 2,60 / +1,09 | 117 / 70 | passa |
+| depois, padrão final (altura A: `height_gap 0,75`, sem copa) | 0,8641 | 0,636 | 99 | 3,570 | +0,872 | 128 / 2,12 / +0,57 | 117 / 70 | passa |
 
-Decisão: o portão passa com o pacote 3 completo; nada foi desligado. `ground_regional_tol 0,6` (padrão do motor, igual ao
+Decisão: o portão (detecção e DAP) passa com o pacote 3; nada de detecção foi desligado. Na altura, a lacuna de 1,5 m e a copa foram desligadas (seção Altura). `ground_regional_tol 0,6` (padrão do motor, igual ao
 do app) melhora a precisão (0,636 contra 0,601 com 0) e é mantido.
 
 ## Por parcela (pacote 3 completo)
@@ -108,7 +107,7 @@ do app) melhora a precisão (0,636 contra 0,601 com 0) e é mantido.
 | F2_2023 | 37 | 34 | 0,9189 | 91 | 55 | 0,396 | 25 | 4,248 | +2,451 | 20 | 3 | 14 | 64 | 5 |
 | F2_2024 | 50 | 42 | 0,8400 | 47 | 5 | 0,894 | 23 | 3,041 | -0,579 | 22 | 17 | 14 | 33 | 2 |
 
-Frações sobre os 272 fustes no polígono: `LOW_DENSITY` 0,136; `HEIGHT_ESTIMATED` 0,702; `GROUND_UNMEASURED` 0,033.
+Frações sobre os 272 fustes no polígono: `LOW_DENSITY` 0,136; `GROUND_UNMEASURED` 0,033; `HEIGHT_ESTIMATED` 0,702 na configuração inicial com copa (a coluna da tabela), 0 no padrão final.
 
 ## Borda
 
@@ -124,15 +123,29 @@ Ganho pequeno (+2 árvores de campo na borda, -6 FP, recall +0,005); sem custo n
 
 ## Altura
 
-A planilha de campo tem altura (`altc`), então há RMSE e viés da altura para os pareados vivos (n = 128 contra 124).
-O pacote 3 aumenta o erro de altura: RMSE 1,99 -> 3,06 m e viés +0,35 -> +1,73 m. A altura passa a ser medida do solo
-sob a base (pacote 3) e 70% das árvores caem no fallback da copa (`HEIGHT_ESTIMATED`); com `height_gap 0,6` o erro é menor
-(2,39 m, +0,96 m) e sem a copa 2,60 m (+1,09 m). A distribuição das alturas passa de média 8,44 m (mediana 9,17) para
-média 9,60 m (mediana 10,34). A altura não faz parte do portão; fica registrada como pendência (ver relatório da tarefa).
+A planilha de campo tem altura (`altc`), então há RMSE e viés da altura para os pareados vivos (n = 128; detecção e DAP não
+dependem dos parâmetros de altura). Com o pacote 3 inicial (`height_gap 1,5` + copa até 4 m) o erro piorou de 1,99 para
+3,06 m, e por isso esse não é o padrão. Comparação só de altura (detecção do pacote 3, `ground_regional_tol 0,6`):
+
+| Combinação | Altura RMSE (m) | Viés (m) |
+|---|---|---|
+| `height_gap 1,5` + copa 4 m (pacote 3 inicial, `HEIGHT_ESTIMATED` 70%) | 3,06 | +1,73 |
+| C: `height_gap 1,5`, sem copa, altura da base | 2,60 | +1,09 |
+| `height_gap 0,6` + copa 4 m | 2,39 | +0,96 |
+| B: `height_gap 0,75`, sem copa, sem altura da base (z normalizado ponto a ponto) | 2,13 | +0,57 |
+| **A: `height_gap 0,75`, sem copa, altura da base (adotado)** | **2,12** | **+0,57** |
+| `height_gap 0,6`, sem copa, altura da base (valor do `params_v3`) | 1,94 | +0,32 |
+| `height_gap 0,6`, sem copa, sem altura da base | 1,95 | +0,32 |
+
+Padrão adotado: **A** (`height_gap 0,75`, `height_crown_max 0` = copa desligada, `height_from_base` ligado). A altura da
+base fica ligada por desempatar a favor do chão sob a árvore (diferença de 0,01 m, dentro do ruído) e por tratar solo
+inclinado. `height_gap 0,6` é um pouco melhor (1,94 m); fica como ajuste para quem quiser. `HEIGHT_ESTIMATED` só existe com
+`height_crown_max > 0`; `GROUND_UNMEASURED` continua sempre. O recall, a precisão, o RMSE do DAP e a borda acima não mudam.
+Alturas em A (272 fustes): média 8,41 m, mediana 9,18 m, p10 3,22 m, p90 12,26 m (pacote 2: 8,44 e 9,17 m).
 
 ## Testes de regressão
 
 `tests/test_regressao_dados_reais.py` (motor: `params_v3` + `root_margin 0,30`, `max_lean_deg 40`, `tilt_min_deg 10`,
-`height_gap 1,5`; `ground_regional_tol 0,6` vem do padrão) e `tests/test_regressao_app_real.py` (app, `Params` padrão)
+`height_gap 0,75`, que difere do 0,6 do `params_v3`; `ground_regional_tol 0,6` vem do padrão) e `tests/test_regressao_app_real.py` (app, `Params` padrão)
 foram recongelados com o cenário "depois". No app, por parcela (recall / RMSE): H2 0,8077 / 2,205; I2 0,6400 / 3,889;
 F3 0,9565 / 3,624; F2_2023 0,8919 / 4,511; F2_2024 0,8400 / 2,866.

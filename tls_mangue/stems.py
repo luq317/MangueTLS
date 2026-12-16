@@ -491,7 +491,7 @@ def measure_stem(ch, xyz_n, p, dtm=None, chao=None):
     zm = float(np.clip(h_meas, z.min(), z.max()))
     x, y = float(np.polyval(bx, zm)), float(np.polyval(by, zm))
     info = {}
-    height, height_occ = _stem_height(xyz_n, bx, by, zm, z.max(), p, dtm=dtm, info=info)
+    height, height_occ = _stem_height(xyz_n, bx, by, zm, z.max(), p, dtm=dtm if getattr(p, "height_from_base", True) else None, info=info)
     if info.get("estimated"):
         flags.append("HEIGHT_ESTIMATED")
     estimated_review = bool(info.get("review"))

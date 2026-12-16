@@ -128,7 +128,7 @@ Cada árvore aparece na vista 3D (quadrado branco e eixo do tronco) e numa linha
 | **Qual.** | nota geral de qualidade, de 0 a 1 |
 | **Conf.** | `! baixa` (laranja) quando há poucos pontos no tronco ou a medida foi marcada para revisão |
 | **Chão** | `não` quando o solo sob a árvore foi só interpolado, não medido |
-| **Alt. est.** | `sim` quando a altura veio da copa e não do tronco seguido até o topo |
+| **Alt. est.** | `sim` quando a altura veio da copa e não do tronco seguido até o topo (só com a estimativa pela copa ligada; no padrão fica sempre `não`) |
 
 Clique no título de uma coluna para ordenar. Ordene por **Arco**, **Erro** ou **Qual.** para conferir primeiro as árvores mais duvidosas.
 

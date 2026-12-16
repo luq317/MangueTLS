@@ -76,8 +76,9 @@ class Params:
     # ---- 6. Altura total ----
     height_radius: float = 0.60     # m. Raio horizontal em torno do eixo para procurar o topo
     height_bin: float = 0.10        # m
-    height_gap: float = 1.5         # m. Lacuna vertical maxima tolerada ao subir pelo fuste
-    height_crown_max: float = 4.0   # m. Maximo acima do ultimo degrau rastreado onde a copa pode estimar a altura
+    height_gap: float = 0.75        # m. Lacuna vertical maxima tolerada ao subir pelo fuste
+    height_from_base: bool = True   # altura medida do solo sob a base do eixo (False: z normalizado ponto a ponto)
+    height_crown_max: float = 0.0   # m. Opcional, desligado (0): maximo acima do ultimo degrau rastreado onde a copa estima a altura (HEIGHT_ESTIMATED)
     height_min_points: int = 3      # pontos minimos por bin (altura antiga, por ocupacao)
     track_step: float = 0.25        # m. Degrau do rastreamento do fuste para cima
     track_radius: float = 0.30      # m. Raio em torno do eixo previsto para aceitar pontos do degrau

@@ -7,8 +7,8 @@
 - **DAP 0,30 m acima da última raiz-escora** (antes, 0,10 m).
 - **Árvores com vários troncos** viram uma só árvore quando os troncos estão a menos de 0,5 m na base. A planilha `arvores_por_arvore.csv` tem uma linha por árvore, com os DAPs dos fustes, o DAP equivalente e a área basal somada. A planilha por fuste continua.
 - **Árvores na borda do recorte** são detectadas com mais pontos (margem de 2 m). Só entra a árvore cujo centro está dentro do recorte.
-- **Altura a partir do chão sob a árvore**, com rastreio do tronco que aceita lacunas de até 1,5 m. Se o tronco não chega ao topo, a altura vem da copa (no máximo 4 m acima).
-- **Marcas de confiança** na tela e na planilha: `confianca` (baixa quando há poucos pontos ou a medida pede revisão), `chao_medido` (não, quando o solo sob a árvore foi só interpolado) e `altura_estimada` (sim, quando a altura veio da copa). Na vista 3D, as árvores de baixa confiança ficam em laranja. A legenda está no passo 5.
+- **Altura a partir do chão sob a árvore**, com rastreio do tronco que aceita lacunas de até 0,75 m (padrão). Opcional, desligado por padrão: estimar a altura pela copa quando o tronco não chega ao topo (`height_crown_max`) e aceitar lacunas maiores (`height_gap`); nos dados reais, ambos aumentaram o erro de altura (ver Validação dos pacotes).
+- **Marcas de confiança** na tela e na planilha: `confianca` (baixa quando há poucos pontos ou a medida pede revisão), `chao_medido` (não, quando o solo sob a árvore foi só interpolado) e `altura_estimada` (sim, só quando a estimativa pela copa está ligada, o que não é o padrão). Na vista 3D, as árvores de baixa confiança ficam em laranja. A legenda está no passo 5.
 
 ### Limitações
 Continua valendo tudo o que está em [Limitações](https://github.com/luq317/MangueTLS/blob/main/docs/LIMITACOES.md). O volume de raízes segue exploratório: não use como resultado. Projetos salvos na 0.4.0b1 abrem normalmente; para ter as marcas novas, rode de novo *Detectar troncos*.

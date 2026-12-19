@@ -24,7 +24,7 @@ pytestmark = [pytest.mark.dados_reais,
 CANONICO = {
     "H2": (0.76923, 1.588, 26, 20, 18),
     "I2": (0.76, 4.471, 25, 19, 18),
-    "F3": (0.95652, 3.555, 46, 44, 44),
+    # F3 fora desde 18/12/2026 (fantasma de registro). Ultimo valor: (0.95652, 3.555, 46, 44, 44)
     "F2_2023": (0.91892, 4.248, 37, 34, 25),
     "F2_2024": (0.84, 3.041, 50, 42, 23),
 }
@@ -34,7 +34,7 @@ PORTAO_RECALL, PORTAO_RMSE = 0.815, 4.4
 NOVOS_PADROES = dict(root_margin=0.30, max_lean_deg=40.0, tilt_min_deg=10.0, tilt_link_max_deg=40.0)
 
 # Linha de base da Etapa 2 com o pacote `e57` (H2 coincide; F3 coincide so no recall: 3,0948 veio de Linux/Python 3.10).
-ESPERADO_ETAPA2 = {"H2": (0.7692, 2.5318), "F3": (0.9348, 3.0948)}
+ESPERADO_ETAPA2 = {"H2": (0.7692, 2.5318)}
 
 
 @pytest.fixture(scope="module")
@@ -95,7 +95,7 @@ def test_portao_agregado(canonico):
 # (H2, I2, F3 com o pacote; F2 com o leitor em blocos) e depende da grade de voxel; nao e mais o arbitro.
 @pytest.mark.xfail(reason="Referencia da Etapa 2 (pacote e57, Linux/Python 3.10): a grade de voxel muda o RMSE em ate 3 cm; "
                           "o arbitro agora e o leitor canonico.", strict=False)
-@pytest.mark.parametrize("parcela", ["H2", "F3"])
+@pytest.mark.parametrize("parcela", ["H2"])
 def test_igual_a_etapa2_pacote_e57(parcela, avaliador, tmp_path):
     res = _roda(parcela, avaliador, tmp_path, forca_pacote=True)
     recall, rmse = ESPERADO_ETAPA2[parcela]

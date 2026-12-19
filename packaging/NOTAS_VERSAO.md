@@ -1,3 +1,25 @@
+## MangueTLS 0.4.1 (19/12/2026)
+
+**Versão de teste para os alunos usarem e relatarem problemas. O motor é o mesmo da 0.4.0b3: os troncos detectados e as medidas não mudaram.** Mudam a documentação, a validação e os testes. Toda árvore ainda precisa ser conferida na tela.
+
+### O que mudou
+- **Números de validação atualizados, sem a parcela F3.** A F3 tem cópias fantasma de árvores (erro de registro entre estações, a cerca de 20 cm) e saiu dos testes automáticos. Nas quatro parcelas restantes (H2, I2, F2 2023, F2 2024): recall 0,83, precisão 0,63, erro do DAP 3,6 cm (RMSE) e da altura 2,0 m. Detalhes em [Validação](https://github.com/luq317/MangueTLS/blob/main/docs/VALIDACAO_PACOTES.md) e [Limitações](https://github.com/luq317/MangueTLS/blob/main/docs/LIMITACOES.md).
+- **Aviso explícito sobre a validação:** os parâmetros foram ajustados nas mesmas parcelas em que foram avaliados, então os números são otimistas. Ainda não há teste independente.
+- **Roteiro de teste no Windows** atualizado para esta versão (`docs/TESTE_WINDOWS.md`).
+
+### Continua exploratório (não use como resultado)
+- **Raízes (rizóforos), volume de raízes, a sugestão "Rh?" e o passo 4 (classes dos pontos).** O passo 4 separa solo, tronco, raiz e outro por regras e é fraco: nos dados públicos de Palau acerta só cerca de 1% das raízes. Um classificador treinado nesses dados chega a 69%, mas ainda **não está no programa** e não foi medido em Guaratiba nem em São Caetano.
+- **Nuvens de uma só estação (São Caetano):** o chão fica com muita lacuna longe do scanner; não há medida de campo para conferir o DAP.
+
+### O que pedimos aos testadores
+1. Abrir uma nuvem sua, recortar, rodar solo e árvores, e conferir na tela.
+2. No Windows com 8 GB e uma nuvem acima de 1 GB: anotar o tempo para abrir e enviar o `log.txt`.
+3. Abrir uma [issue](https://github.com/luq317/MangueTLS/issues) com o que fez, o que esperava, o que aconteceu, uma foto da tela e o `log.txt`. **Não anexe nuvens nem planilhas de campo.**
+
+Projetos salvos nas versões 0.4.0 abrem normalmente.
+
+---
+
 ## MangueTLS 0.4.0b3 (16/12/2026)
 
 **Terceira versão de teste: guarda e mede os rizóforos (raízes-escora) de cada árvore, classifica os pontos e sugere "Rh?". Tudo sobre raízes é exploratório.** Se você só quer usar o programa no trabalho, continue com a versão 0.3.0 até a versão final sair.

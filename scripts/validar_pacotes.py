@@ -16,7 +16,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-PARCELAS = ["H2", "I2", "F3", "F2_2023", "F2_2024"]
+# F3 fora desde 18/12/2026: tem copias fantasma a ~20 cm (erro de registro). Para incluir de novo, acrescente "F3" a esta lista.
+PARCELAS = ["H2", "I2", "F2_2023", "F2_2024"]
 
 
 def rodar(parcela, bancada, sobrescritas, tmp):

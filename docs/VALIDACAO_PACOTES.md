@@ -267,3 +267,24 @@ Números congelados que mudaram nos testes de regressão com dados reais (antes 
 | app, I2 | falsos positivos | 8 | 7 |
 
 Ressalva: um par genuíno de troncos paralelos a menos de 0,30 m, de DAP parecido, pode ser fundido em um só (veja LIMITACOES.md). Resta F2_2023 com 54 falsos positivos, que não são gêmeos.
+
+## F3 fora dos testes de regressao (18/12/2026)
+
+A F3 foi retirada da regressao com dados reais e da lista padrao de `scripts/validar_pacotes.py`. Motivo: com `twin_radius = 0`, a F3 tem 13 pares de fustes com DAP quase igual (razao >= 0,75) a cerca de 0,21 m, com eixos alinhados na mesma direcao (R = 0,66, p = 0,002), o que e compativel com um erro de registro entre estacoes (copias "fantasma"). As outras quatro parcelas tem de 0 a 3 pares assim, sem direcao comum. O filtro de gemeos (`twin_radius`) continua no motor; ele trata esses pares, mas a nuvem e uma referencia ruim para medir precisao.
+
+Os numeros por parcela acima continuam validos como historico. Os totais "das cinco parcelas" desta pagina incluem a F3; sem ela, o recall agregado do fluxo do app cai de cerca de 0,85 para cerca de 0,81 (a F3 e a parcela de maior recall), e por isso o portao de recall do teste do app foi recalibrado de 0,815 para 0,79. O teste de leitura do E57 (`tests/test_e57.py`) ainda usa a F3 como arquivo grande, porque ele compara leitores e nao mede deteccao.
+
+## Rodada de 19/12/2026 (versão 0.4.1, sem a F3)
+
+Mesmo motor da 0.4.0b3 (`root_margin 0,30`, `max_lean_deg 40`, `tilt_min_deg 10`, padrões do `Params`), `scripts/validar_pacotes.py` com as quatro parcelas.
+A F3 saiu: tem cópias fantasma de árvores a cerca de 20 cm (13 pares de DAP quase igual, eixos alinhados), erro de registro entre estações.
+
+| Parcela | Vivas | Pareadas | Recall | Fustes | FP | Precisão | RMSE DAP (cm) | Viés DAP | RMSE altura (m) |
+|---|---|---|---|---|---|---|---|---|---|
+| H2 | 26 | 20 | 0,7692 | 29 | 6 | 0,793 | 1,588 | +0,465 | 0,964 |
+| I2 | 25 | 19 | 0,7600 | 32 | 9 | 0,719 | 4,471 | +2,335 | 2,233 |
+| F2 2023 | 37 | 34 | 0,9189 | 90 | 54 | 0,400 | 4,248 | +2,451 | 1,266 |
+| F2 2024 | 50 | 42 | 0,8400 | 47 | 5 | 0,894 | 3,041 | -0,579 | 2,838 |
+| **Total** | 138 | 115 | 0,8333 | 198 | 74 | 0,626 | 3,568 | +1,171 | 1,988 |
+
+Os parâmetros foram ajustados nessas mesmas parcelas: não há teste independente.

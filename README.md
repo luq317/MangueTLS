@@ -4,7 +4,7 @@
 
 Programa para medir as árvores de uma parcela de **manguezal** a partir da nuvem de pontos do laser scanner terrestre (TLS): **DAP, altura, densidade e área basal**. Você abre a nuvem, recorta a parcela, confere cada árvore e exporta o relatório. O programa abre no **navegador**, mas roda só no seu computador: os dados não saem da máquina.
 
-> **Versão de teste (0.4.0b3).** O programa funciona do começo ao fim, mas ainda não substitui a medição manual. Toda árvore precisa ser conferida na tela. Leia as [limitações](docs/LIMITACOES.md) antes de usar os números.
+> **Versão de teste (0.4.1).** O programa funciona do começo ao fim, mas ainda não substitui a medição manual. Toda árvore precisa ser conferida na tela. Leia as [limitações](docs/LIMITACOES.md) antes de usar os números.
 
 ![Tela do MangueTLS com as árvores detectadas](docs/img/manual/08_arvores_detectadas.jpg)
 

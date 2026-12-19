@@ -12,4 +12,4 @@ Modulos:
   validation    validacao contra o campo (Etapa 4)
   synthetic     nuvem sintetica para testar o codigo
 """
-__version__ = "0.4.0b3"
+__version__ = "0.4.1"

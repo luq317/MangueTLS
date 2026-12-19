@@ -29,9 +29,10 @@ APP = {
     "F2_2024": (0.84000, 2.86589, 50, 42, 23, 6),
     "H2": (0.80769, 2.20545, 26, 21, 19, 6),
     "I2": (0.64000, 3.88935, 25, 16, 15, 7),
-    "F3": (0.95652, 3.58903, 46, 44, 44, 7),
+    # F3 fora desde 18/12/2026: copias fantasma a ~20 cm (erro de registro), ver docs/VALIDACAO_PACOTES.md. Ultimo valor: (0.95652, 3.58903, 46, 44, 44, 7)
 }
-PORTAO_RECALL, PORTAO_RMSE = 0.815, 4.4
+# Sem a F3 (a parcela de maior recall) o recall agregado do app cai de ~0,85 para ~0,81; portao recalibrado para as 4 parcelas.
+PORTAO_RECALL, PORTAO_RMSE = 0.79, 4.4
 
 
 def _espera(cli, r):

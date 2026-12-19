@@ -1,4 +1,4 @@
-# Lista de teste no Windows (versão 0.4.0b3)
+# Lista de teste no Windows (versão 0.4.1)
 
 Esta lista é para conferir, numa máquina Windows real, a abertura mais rápida, a cor e o recorte. Anote o que acontecer em cada item.
 
